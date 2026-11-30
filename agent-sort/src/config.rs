@@ -216,14 +216,14 @@ fn parse(path: &str, text: &str) -> Result<Config, String> {
             return Err(format!("{path}: unknown key {key:?}"));
         }
     }
-    // TOML reads a root key written below any keys header ([keys], [[keys]], [keys.x]) as a key of
-    // that table, and only the popup resolves keys: without this, every other subcommand would
-    // run as if the line were absent.
+    // TOML reads a root key set inside keys (below a [keys] / [[keys]] / [keys.x] header, or in an
+    // inline table) as a key of that table, and only the popup resolves keys: without this, every
+    // other subcommand would run as if the line were absent.
     if let Some(keys) = doc.get("keys") {
         for key in ["default", "sort_presets"] {
             if holds_table_key(keys, key) {
                 return Err(format!(
-                    "{path}: {key} is written below a keys table header, so TOML reads it as a key of that table; move the line to the top of the file, above every [table] header"
+                    "{path}: {key} is set inside keys, so TOML reads it as a key of the keys table; take it out of keys and write it as a top-level line, above every [table] header"
                 ));
             }
         }
@@ -856,7 +856,7 @@ sort = [{ token = "repo" }]
         ] {
             assert_eq!(
                 err(text),
-                format!("config.toml: {key} is written below a keys table header, so TOML reads it as a key of that table; move the line to the top of the file, above every [table] header"),
+                format!("config.toml: {key} is set inside keys, so TOML reads it as a key of the keys table; take it out of keys and write it as a top-level line, above every [table] header"),
                 "{text:?}"
             );
         }

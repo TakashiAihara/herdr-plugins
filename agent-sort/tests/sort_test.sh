@@ -285,21 +285,21 @@ name = "x\ny"
 sort = [{ field = "agent" }]' 'control character'
 bad "sort_presets written below [keys] is a config error outside the popup too" '[keys]
 up = "k"
-sort_presets = []' 'sort_presets is written below a keys table header, so TOML reads it as a key of that table; move the line to the top of the file, above every \[table\] header'
+sort_presets = []' 'sort_presets is set inside keys, so TOML reads it as a key of the keys table; take it out of keys and write it as a top-level line, above every \[table\] header'
 run presets; rc=$?
-check "and presets reports the [keys] form instead of listing recent" "$(echo "rc=$rc"; cat "$tmp/out"; grep -c 'sort_presets is written below a keys table header, so TOML reads it as a key of that table; move the line to the top of the file, above every \[table\] header' "$tmp/err")" "rc=1
+check "and presets reports the [keys] form instead of listing recent" "$(echo "rc=$rc"; cat "$tmp/out"; grep -c 'sort_presets is set inside keys, so TOML reads it as a key of the keys table; take it out of keys and write it as a top-level line, above every \[table\] header' "$tmp/err")" "rc=1
 1"
 bad "sort_presets written below [[keys]] is a config error outside the popup too" '[[keys]]
 up = "k"
-sort_presets = []' 'sort_presets is written below a keys table header, so TOML reads it as a key of that table; move the line to the top of the file, above every \[table\] header'
+sort_presets = []' 'sort_presets is set inside keys, so TOML reads it as a key of the keys table; take it out of keys and write it as a top-level line, above every \[table\] header'
 run presets; rc=$?
-check "and presets reports the [[keys]] form instead of listing recent" "$(echo "rc=$rc"; cat "$tmp/out"; grep -c 'sort_presets is written below a keys table header, so TOML reads it as a key of that table; move the line to the top of the file, above every \[table\] header' "$tmp/err")" "rc=1
+check "and presets reports the [[keys]] form instead of listing recent" "$(echo "rc=$rc"; cat "$tmp/out"; grep -c 'sort_presets is set inside keys, so TOML reads it as a key of the keys table; take it out of keys and write it as a top-level line, above every \[table\] header' "$tmp/err")" "rc=1
 1"
 bad "sort_presets written below [[keys.command]] is a config error outside the popup too" '[[keys.command]]
 key = "prefix+s"
-sort_presets = []' 'sort_presets is written below a keys table header, so TOML reads it as a key of that table; move the line to the top of the file, above every \[table\] header'
+sort_presets = []' 'sort_presets is set inside keys, so TOML reads it as a key of the keys table; take it out of keys and write it as a top-level line, above every \[table\] header'
 run presets; rc=$?
-check "and presets reports the [[keys.command]] form instead of listing recent" "$(echo "rc=$rc"; cat "$tmp/out"; grep -c 'sort_presets is written below a keys table header, so TOML reads it as a key of that table; move the line to the top of the file, above every \[table\] header' "$tmp/err")" "rc=1
+check "and presets reports the [[keys.command]] form instead of listing recent" "$(echo "rc=$rc"; cat "$tmp/out"; grep -c 'sort_presets is set inside keys, so TOML reads it as a key of the keys table; take it out of keys and write it as a top-level line, above every \[table\] header' "$tmp/err")" "rc=1
 1"
 
 reset; mkdir "$cfg"
