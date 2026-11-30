@@ -120,7 +120,7 @@ filter = { op = "in", field = "status", values = ["blocked", "done"] }
 | `e` | edit `config.toml`, then reload and re-apply |
 | `Esc`, `q`, `Ctrl-C` | close |
 
-Each action takes one key name or a list under `[keys]`. Any key error — a bad name, a bind duplicated across actions, or a custom bind clashing with another action's default (e.g. `edit = "q"`, already the default for quit) — makes the popup use all the default keys and show the error in its status line. The other subcommands do not read `[keys]`. A `default` or `sort_presets` line written under `[keys]` is not a key error: it is a config error in every subcommand, the popup included.
+Each action takes one key name or a list under `[keys]`. Any key error — a bad name, a bind duplicated across actions, or a custom bind clashing with another action's default (e.g. `edit = "q"`, already the default for quit) — makes the popup use all the default keys and show the error in its status line. The other subcommands do not read `[keys]`. A `default` or `sort_presets` line written under `[keys]` is not a key error: it is a config error in every subcommand, the popup included; the double-bracket `[[keys]]` form is reported the same way.
 
 ## Reporting your own metric
 

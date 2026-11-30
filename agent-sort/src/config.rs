@@ -206,13 +206,23 @@ fn parse(path: &str, text: &str) -> Result<Config, String> {
             return Err(format!("{path}: unknown key {key:?}"));
         }
     }
-    // TOML reads a root key written inside the [keys] table as keys.<name>, and only the popup
-    // resolves [keys]: without this, every other subcommand would run as if the line were absent.
-    if let Some(toml::Value::Table(keys)) = doc.get("keys") {
-        for key in ["default", "sort_presets"] {
+    // TOML reads a root key written inside [keys] or a [[keys]] element as that table's key, and
+    // only the popup resolves keys: without this, every other subcommand would run as if the line were absent.
+    for key in ["default", "sort_presets"] {
+        if let Some(toml::Value::Table(keys)) = doc.get("keys") {
             if keys.contains_key(key) {
                 return Err(format!(
                     "{path}: {key} is written under [keys], so TOML reads it as keys.{key}; move the line to the top of the file, above every [table] header"
+                ));
+            }
+        }
+        if let Some(toml::Value::Array(items)) = doc.get("keys") {
+            if items
+                .iter()
+                .any(|item| item.as_table().is_some_and(|table| table.contains_key(key)))
+            {
+                return Err(format!(
+                    "{path}: {key} is written under [[keys]], so TOML reads it as a key of that table; move the line to the top of the file, above every [table] header"
                 ));
             }
         }
