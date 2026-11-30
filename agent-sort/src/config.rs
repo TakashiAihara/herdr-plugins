@@ -825,6 +825,35 @@ sort = [{ token = "repo" }]
     }
 
     #[test]
+    fn a_root_key_written_under_double_bracket_keys_is_the_same_kind_of_error() {
+        for (text, key) in [
+            ("[[keys]]\nup = \"k\"\nsort_presets = []", "sort_presets"),
+            (
+                "[[keys]]\nup = \"k\"\n[[keys]]\ndefault = \"recent\"",
+                "default",
+            ),
+        ] {
+            assert_eq!(
+                err(text),
+                format!("config.toml: {key} is written under [[keys]], so TOML reads it as a key of that table; move the line to the top of the file, above every [table] header"),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_keys_value_that_is_not_a_table_and_holds_no_root_key_still_loads() {
+        for text in [
+            "[[keys]]\nup = \"k\"",
+            "keys = \"up\"",
+            "keys = [1, \"default\"]",
+        ] {
+            let cfg = parse("config.toml", text).unwrap_or_else(|e| panic!("{text:?}: {e}"));
+            assert_eq!(cfg.presets, listed(builtins()), "{text:?}");
+        }
+    }
+
+    #[test]
     fn a_config_without_sort_presets_keeps_the_builtins() {
         let cfg = parse(
             "config.toml",

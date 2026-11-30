@@ -289,6 +289,12 @@ sort_presets = []' 'sort_presets is written under \[keys\], so TOML reads it as 
 run presets; rc=$?
 check "and presets reports it instead of listing recent" "$(echo "rc=$rc"; cat "$tmp/out"; grep -c 'sort_presets is written under \[keys\], so TOML reads it as keys\.sort_presets; move the line to the top of the file' "$tmp/err")" "rc=1
 1"
+bad "sort_presets written under [[keys]] is a config error outside the popup too" '[[keys]]
+up = "k"
+sort_presets = []' 'sort_presets is written under \[\[keys\]\], so TOML reads it as a key of that table; move the line to the top of the file'
+run presets; rc=$?
+check "and presets reports the [[keys]] form instead of listing recent" "$(echo "rc=$rc"; cat "$tmp/out"; grep -c 'sort_presets is written under \[\[keys\]\], so' "$tmp/err")" "rc=1
+1"
 
 reset; mkdir "$cfg"
 run presets; rc=$?
