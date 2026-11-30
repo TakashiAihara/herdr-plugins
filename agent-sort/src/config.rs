@@ -199,6 +199,16 @@ pub fn load(path: &str) -> Result<Config, String> {
     parse(path, &text)
 }
 
+// Whether a table at any depth inside `v` has `key`. Strings in a list do not count: only a table
+// can hold a line the user meant as a root key.
+fn holds_table_key(v: &toml::Value, key: &str) -> bool {
+    match v {
+        toml::Value::Table(t) => t.contains_key(key) || t.values().any(|v| holds_table_key(v, key)),
+        toml::Value::Array(a) => a.iter().any(|v| holds_table_key(v, key)),
+        _ => false,
+    }
+}
+
 fn parse(path: &str, text: &str) -> Result<Config, String> {
     let doc: toml::Table = toml::from_str(text).map_err(|e| format!("{path}: {e}"))?;
     for key in doc.keys() {
@@ -206,13 +216,14 @@ fn parse(path: &str, text: &str) -> Result<Config, String> {
             return Err(format!("{path}: unknown key {key:?}"));
         }
     }
-    // TOML reads a root key written inside the [keys] table as keys.<name>, and only the popup
-    // resolves [keys]: without this, every other subcommand would run as if the line were absent.
-    if let Some(toml::Value::Table(keys)) = doc.get("keys") {
+    // TOML reads a root key set inside keys (below a [keys] / [[keys]] / [keys.x] header, or in an
+    // inline table) as a key of that table, and only the popup resolves keys: without this, every
+    // other subcommand would run as if the line were absent.
+    if let Some(keys) = doc.get("keys") {
         for key in ["default", "sort_presets"] {
-            if keys.contains_key(key) {
+            if holds_table_key(keys, key) {
                 return Err(format!(
-                    "{path}: {key} is written under [keys], so TOML reads it as keys.{key}; move the line to the top of the file, above every [table] header"
+                    "{path}: {key} is set inside keys, so TOML reads it as a key of the keys table; take it out of keys and write it as a top-level line, above every [table] header"
                 ));
             }
         }
@@ -483,7 +494,7 @@ pub const TEMPLATE: &str = r#"# agent-sort configuration.
 # how it sorts). Their names are taken and the two stay listed: for a variation
 # of one, copy it under another name. To list only these two, delete every
 # [[sort_presets]] entry in this file and write a single `sort_presets = []`
-# line above any [keys] table.
+# line at the top of the file, above every [table] header.
 #
 # [[sort_presets]]
 # name = "spaces"
@@ -811,16 +822,61 @@ sort = [{ token = "repo" }]
     }
 
     #[test]
-    fn a_root_key_written_under_keys_is_an_error_naming_the_key_and_where_to_move_it() {
+    fn a_root_key_written_below_any_keys_header_is_an_error_naming_the_key_and_where_to_move_it() {
         for (text, key) in [
             ("[keys]\nup = \"k\"\nsort_presets = []", "sort_presets"),
             ("[keys]\ndefault = \"recent\"", "default"),
+            ("[[keys]]\nup = \"k\"\nsort_presets = []", "sort_presets"),
+            (
+                "[[keys]]\ndefault = \"recent\"\n[[keys]]\nup = \"k\"\n[[keys]]\nup = \"j\"",
+                "default",
+            ),
+            (
+                "[[keys]]\nup = \"k\"\n[[keys]]\ndefault = \"recent\"\n[[keys]]\nup = \"j\"",
+                "default",
+            ),
+            (
+                "[[keys.command]]\nkey = \"prefix+s\"\nsort_presets = []",
+                "sort_presets",
+            ),
+            (
+                "[keys]\nup = \"k\"\n[keys.extra]\ndefault = \"recent\"",
+                "default",
+            ),
+            (
+                "[keys]\nup = \"k\"\n[keys.extra]\nsort_presets = []",
+                "sort_presets",
+            ),
+            (
+                "[[keys]]\nup = \"k\"\n[keys.extra]\ndefault = \"recent\"",
+                "default",
+            ),
+            ("keys = [{ default = \"recent\" }]", "default"),
+            ("keys = [[{ sort_presets = [] }]]", "sort_presets"),
         ] {
             assert_eq!(
                 err(text),
-                format!("config.toml: {key} is written under [keys], so TOML reads it as keys.{key}; move the line to the top of the file, above every [table] header"),
+                format!("config.toml: {key} is set inside keys, so TOML reads it as a key of the keys table; take it out of keys and write it as a top-level line, above every [table] header"),
                 "{text:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_keys_value_without_a_root_key_in_a_table_still_loads_and_is_kept_for_the_popup() {
+        for text in [
+            "[[keys]]\nup = \"k\"",
+            "keys = \"up\"",
+            "keys = [1, \"default\"]",
+            "[keys]\nup = [\"default\", \"sort_presets\"]",
+            "[keys.extra]\nup = \"k\"",
+            "[[keys.command]]\nkey = \"prefix+s\"",
+        ] {
+            let cfg = parse("config.toml", text).unwrap_or_else(|e| panic!("{text:?}: {e}"));
+            assert_eq!(cfg.presets, listed(builtins()), "{text:?}");
+            let doc: toml::Table = toml::from_str(text).unwrap_or_else(|e| panic!("{text:?}: {e}"));
+            assert_eq!(cfg.keys_raw(), doc.get("keys"), "{text:?}");
+            assert!(cfg.keys_raw().is_some(), "{text:?}");
         }
     }
 
