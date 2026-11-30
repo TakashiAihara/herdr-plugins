@@ -82,7 +82,7 @@ pub struct Config {
     pub default: Option<String>,
     pub presets: Vec<Preset>,
     // The [keys] table is kept raw: only the popup resolves it, so a bad key never stops the
-    // other subcommands. The one thing `parse` looks for in it is a misplaced root key.
+    // other subcommands.
     keys: Option<toml::Value>,
 }
 
@@ -204,17 +204,6 @@ fn parse(path: &str, text: &str) -> Result<Config, String> {
     for key in doc.keys() {
         if !["default", "keys", "sort_presets"].contains(&key.as_str()) {
             return Err(format!("{path}: unknown key {key:?}"));
-        }
-    }
-    // TOML reads a root key written inside the [keys] table as keys.<name>, and only the popup
-    // resolves [keys]: without this, every other subcommand would run as if the line were absent.
-    if let Some(toml::Value::Table(keys)) = doc.get("keys") {
-        for key in ["default", "sort_presets"] {
-            if keys.contains_key(key) {
-                return Err(format!(
-                    "{path}: {key} is written under [keys], so TOML reads it as keys.{key}; move the line to the top of the file, above every [table] header"
-                ));
-            }
         }
     }
 
@@ -808,20 +797,6 @@ sort = [{ token = "repo" }]
         assert_eq!(cfg.default, None);
         let e = err("default = \"recent\"\nsort_presets = []");
         assert!(e.contains("default \"recent\" is not a sort preset"), "{e}");
-    }
-
-    #[test]
-    fn a_root_key_written_under_keys_is_an_error_naming_the_key_and_where_to_move_it() {
-        for (text, key) in [
-            ("[keys]\nup = \"k\"\nsort_presets = []", "sort_presets"),
-            ("[keys]\ndefault = \"recent\"", "default"),
-        ] {
-            assert_eq!(
-                err(text),
-                format!("config.toml: {key} is written under [keys], so TOML reads it as keys.{key}; move the line to the top of the file, above every [table] header"),
-                "{text:?}"
-            );
-        }
     }
 
     #[test]
