@@ -283,6 +283,12 @@ bad "a file that is not TOML is a config error" 'this is = = not toml' 'config.t
 bad "a preset name with a newline is a config error" '[[sort_presets]]
 name = "x\ny"
 sort = [{ field = "agent" }]' 'control character'
+bad "sort_presets written under [keys] is a config error outside the popup too" '[keys]
+up = "k"
+sort_presets = []' 'sort_presets is written under \[keys\], so TOML reads it as keys\.sort_presets; move the line to the top of the file'
+run presets; rc=$?
+check "and presets reports it instead of listing recent" "$(echo "rc=$rc"; cat "$tmp/out"; grep -c 'sort_presets is written under \[keys\], so TOML reads it as keys\.sort_presets; move the line to the top of the file' "$tmp/err")" "rc=1
+1"
 
 reset; mkdir "$cfg"
 run presets; rc=$?
