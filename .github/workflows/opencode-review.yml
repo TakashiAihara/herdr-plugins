@@ -15,7 +15,7 @@ jobs:
       contents: read
       pull-requests: write
       issues: write
-    uses: TakashiAihara/opencode-review/.github/workflows/review.yml@main
+    uses: TakashiAihara/opencode-review/.github/workflows/review.yml@inline-review
     with:
       # Zen free tier, zero retention and not used for training (opencode Zen docs, 2026-11-19).
       # Free models are withdrawn without notice; that shows as this job failing.
