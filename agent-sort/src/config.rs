@@ -494,7 +494,7 @@ pub const TEMPLATE: &str = r#"# agent-sort configuration.
 # how it sorts). Their names are taken and the two stay listed: for a variation
 # of one, copy it under another name. To list only these two, delete every
 # [[sort_presets]] entry in this file and write a single `sort_presets = []`
-# line above any [keys] table.
+# line at the top of the file, above every [table] header.
 #
 # [[sort_presets]]
 # name = "spaces"
@@ -843,6 +843,16 @@ sort = [{ token = "repo" }]
                 "[keys]\nup = \"k\"\n[keys.extra]\ndefault = \"recent\"",
                 "default",
             ),
+            (
+                "[keys]\nup = \"k\"\n[keys.extra]\nsort_presets = []",
+                "sort_presets",
+            ),
+            (
+                "[[keys]]\nup = \"k\"\n[keys.extra]\ndefault = \"recent\"",
+                "default",
+            ),
+            ("keys = [{ default = \"recent\" }]", "default"),
+            ("keys = [[{ sort_presets = [] }]]", "sort_presets"),
         ] {
             assert_eq!(
                 err(text),
@@ -859,6 +869,8 @@ sort = [{ token = "repo" }]
             "keys = \"up\"",
             "keys = [1, \"default\"]",
             "[keys]\nup = [\"default\", \"sort_presets\"]",
+            "[keys.extra]\nup = \"k\"",
+            "[[keys.command]]\nkey = \"prefix+s\"",
         ] {
             let cfg = parse("config.toml", text).unwrap_or_else(|e| panic!("{text:?}: {e}"));
             assert_eq!(cfg.presets, listed(builtins()), "{text:?}");
