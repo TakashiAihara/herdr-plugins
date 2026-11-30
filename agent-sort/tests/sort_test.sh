@@ -283,6 +283,9 @@ bad "a file that is not TOML is a config error" 'this is = = not toml' 'config.t
 bad "a preset name with a newline is a config error" '[[sort_presets]]
 name = "x\ny"
 sort = [{ field = "agent" }]' 'control character'
+bad "sort_presets written under [keys] is a config error outside the popup too" '[keys]
+up = "k"
+sort_presets = []' 'sort_presets is written under .keys., so'
 
 reset; mkdir "$cfg"
 run presets; rc=$?
