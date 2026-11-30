@@ -82,7 +82,7 @@ pub struct Config {
     pub default: Option<String>,
     pub presets: Vec<Preset>,
     // The [keys] table is kept raw: only the popup resolves it, so a bad key never stops the
-    // other subcommands.
+    // other subcommands. The one thing `parse` looks for in it is a misplaced root key.
     keys: Option<toml::Value>,
 }
 
@@ -206,13 +206,13 @@ fn parse(path: &str, text: &str) -> Result<Config, String> {
             return Err(format!("{path}: unknown key {key:?}"));
         }
     }
-    // TOML reads a root key written below the [keys] header as keys.<name>, and only the popup
+    // TOML reads a root key written inside the [keys] table as keys.<name>, and only the popup
     // resolves [keys]: without this, every other subcommand would run as if the line were absent.
     if let Some(toml::Value::Table(keys)) = doc.get("keys") {
         for key in ["default", "sort_presets"] {
             if keys.contains_key(key) {
                 return Err(format!(
-                    "{path}: {key} is written under [keys], so TOML reads it as keys.{key}; move the line above the [keys] table"
+                    "{path}: {key} is written under [keys], so TOML reads it as keys.{key}; move the line to the top of the file, above every [table] header"
                 ));
             }
         }
@@ -816,12 +816,10 @@ sort = [{ token = "repo" }]
             ("[keys]\nup = \"k\"\nsort_presets = []", "sort_presets"),
             ("[keys]\ndefault = \"recent\"", "default"),
         ] {
-            let e = err(text);
-            assert!(
-                e.starts_with("config.toml")
-                    && e.contains(&format!("{key} is written under [keys]"))
-                    && e.contains("above the [keys] table"),
-                "{text:?}: {e}"
+            assert_eq!(
+                err(text),
+                format!("config.toml: {key} is written under [keys], so TOML reads it as keys.{key}; move the line to the top of the file, above every [table] header"),
+                "{text:?}"
             );
         }
     }
