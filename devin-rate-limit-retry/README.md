@@ -45,7 +45,8 @@ The message stays on screen for a long time and Herdr reports the same pane seve
 
 - It only works inside Herdr, and only for the free-model rate limit message above, in English. If Devin changes the wording or layout, the plugin stops acting and the pane waits for you, as it would without it.
 - The screen shows only `HH:MM`, so a reset up to 6 hours ahead is waited for and any other time is read as already past (a message left on screen, often for hours) and retried after 60 seconds. A limit longer than 6 hours gets one early retry that fails; the claim then keeps that message from being retried again.
-- The wait is a background process. If the machine or the Herdr server restarts during the wait, the retry is lost until the next status event for that pane, which starts a new wait once the old one is 2 minutes overdue.
+- The wait is a background process. If it is killed (the machine or the Herdr server restarts), the retry waits for the next status event for that pane, which starts a new wait once the old one is 2 minutes overdue.
+- The claim is named by the pane and the reset time as shown (`07:16`) and is kept for 24 hours, so a message with the same reset time on the next day in the same pane is retried only if the previous day's claim is more than 24 hours old.
 - A failed send or screen read gives the claim back, so the next status event for the same message tries again, if one comes. Each wait's outcome (sent, nothing sent and why, failed) is logged to `retry.log` in the plugin's state directory. A rate-limit message near the bottom of the screen whose layout is not recognized is reported in `herdr plugin log list --plugin takashiaihara.devin-rate-limit-retry`.
 
 ## Test

@@ -70,27 +70,30 @@ rate_limit_time() {
 }
 
 if [[ "${1:-}" == --wait ]]; then
-  (( $# == 5 )) || exit 1
+  (( $# == 4 )) || exit 1
   pane="$2"
   shown="$3"
-  target="$4"
-  delay="$5"
+  delay="$4"
   key="sent-${pane//[^A-Za-z0-9]/_}"
 
   [[ -n "$state" && -d "$state" ]] || exit 1
-  trap 'rm -f "$state/wait-$key-$target" 2>/dev/null' EXIT
+  id="$key-${shown/:/}"
+  # A wait ended by a signal (a reboot or the server stopping) keeps its marker, so the
+  # next event sees it overdue and re-arms; only a wait that ran to the end removes it.
+  trap 'rm -f "$state/wait-$id" 2>/dev/null' EXIT
+  trap 'trap - EXIT; exit 143' TERM HUP INT
 
   sleep "$delay" || exit 1
 
   # Nothing was sent, so a read that failed gives the claim back for a later event.
-  screen="$(read_pane "$pane")" || { echo "$pane: reading the screen failed, nothing sent"; rmdir "$state/$key-$target"; exit 1; }
+  screen="$(read_pane "$pane")" || { echo "$pane: reading the screen failed, nothing sent"; rmdir "$state/$id"; exit 1; }
   times="$(rate_limit_time "$screen")" || { echo "$pane: limit message gone after the wait, nothing sent"; exit 0; }
   read -r hh mm <<< "$times"
   [[ "$hh:$mm" == "$shown" ]] || { echo "$pane: a different limit message after the wait, nothing sent"; exit 0; }
 
   # A failed send gives the claim back so a later event for the same message can
   # try again; the claim stays when the screen changed, since that is not a failure.
-  "$herdr" pane run "$pane" "$send_text" || { echo "$pane: send failed"; rmdir "$state/$key-$target"; exit 1; }
+  "$herdr" pane run "$pane" "$send_text" || { echo "$pane: send failed"; rmdir "$state/$id"; exit 1; }
   echo "$pane: sent the retry for the reset at $shown UTC"
   exit 0
 fi
@@ -119,17 +122,15 @@ read -r hh mm <<< "$times"
 
 now=$(date -u +%s) || exit 0
 day_start=$((now - now % 86400))
-target=$((day_start + 10#$hh * 3600 + 10#$mm * 60))
-ahead=$(( ((target - now) % 86400 + 86400) % 86400 ))
+reset=$((day_start + 10#$hh * 3600 + 10#$mm * 60))
+ahead=$(( ((reset - now) % 86400 + 86400) % 86400 ))
 # The screen shows only HH:MM. A reset up to 6 h ahead is waited for; anything else is
 # read as already past (a message left on screen, often for hours), retried now. The
 # 60 s margin covers a reset that HH:MM shows rounded down to the minute.
 # shortcut: a limit longer than 6 h gets one early retry that fails, then the claim holds.
 if (( ahead <= 21600 )); then
-  target=$((now + ahead))
   delay=$((ahead + 60))
 else
-  target=$((now + ahead - 86400))
   delay=60
 fi
 
@@ -144,22 +145,26 @@ count=$(find "$state" -maxdepth 1 -name "$key-*" -mmin -60 2>/dev/null | wc -l)
 # stops that loop instead of letting the pane keep sending for as long as it repeats.
 (( count >= 3 )) && exit 0
 
+# The claim is named by the reset time as shown (HH:MM), not by the epoch computed from
+# it, so the same message on screen keeps one claim however long it stays there.
+id="$key-$hh$mm"
 # A wait killed with the machine or the Herdr server leaves its marker behind. The
-# marker holds the time the wait ends; 2 minutes past it, nothing will send, so re-arm.
-ends="$(cat "$state/wait-$key-$target" 2>/dev/null)"
+# marker holds the time the wait ends; 2 minutes past it the wait is taken as dead and
+# re-armed (a wait only stuck, say in a hung herdr call, still re-reads the screen).
+ends="$(cat "$state/wait-$id" 2>/dev/null)"
 if [[ "$ends" =~ ^[0-9]+$ ]] && (( now > ends + 120 )); then
-  rm -f "$state/wait-$key-$target"
-  rmdir "$state/$key-$target" 2>/dev/null
+  rm -f "$state/wait-$id"
+  rmdir "$state/$id" 2>/dev/null
 fi
 # The reset time is part of the atomic claim: later events for the same message
 # send nothing, while the next limit has a later reset and gets one retry of its own.
-mkdir "$state/$key-$target" 2>/dev/null || exit 0
-if ! echo "$((now + delay))" > "$state/wait-$key-$target"; then
-  rmdir "$state/$key-$target" 2>/dev/null
+mkdir "$state/$id" 2>/dev/null || exit 0
+if ! echo "$((now + delay))" > "$state/wait-$id"; then
+  rmdir "$state/$id" 2>/dev/null
   exit 1
 fi
 # A session of its own keeps the wait alive if Herdr ends the hook's process group.
 detach=(nohup)
 command -v setsid >/dev/null 2>&1 && detach=(setsid nohup)
-"${detach[@]}" "$BASH" "$0" --wait "$pane" "$hh:$mm" "$target" "$delay" </dev/null >>"$state/retry.log" 2>&1 &
+"${detach[@]}" "$BASH" "$0" --wait "$pane" "$hh:$mm" "$delay" </dev/null >>"$state/retry.log" 2>&1 &
 exit 0

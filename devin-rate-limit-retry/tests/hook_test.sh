@@ -175,18 +175,37 @@ run "$(ev w9:p1 done devin)" "${limited/at 07:16/at 09:10}" "$now"
 if [[ "$(sent)" == "$one" ]]; then pass "a claim older than an hour does not count toward the cap"; else fail "cap window" "got [$(sent)] $(ls "$tmp/state")"; fi
 
 reset_state
+now=$(at 22:00:00)
+run "$(ev w9:p1 done devin)" "$limited" "$now"
+run "$(ev w9:p1 idle devin)" "$limited" "$((now + 5 * 3600))"
+if [[ "$(sent)" == "$one" ]]; then pass "the same message still on screen 20 h after its reset is not sent again"; else fail "same message later" "got [$(sent)] [$(slept)]"; fi
+
+reset_state
+printf '%s\n' "$limited" > "$tmp/screen"
+PATH="$tmp/bin:$PATH" HERDR_PLUGIN_EVENT_JSON="$(ev w9:p1 done devin)" HERDR_BIN_PATH="$tmp/bin/herdr" HERDR_PLUGIN_STATE_DIR="$tmp/state" \
+  FAKE_SCREEN="$tmp/screen" FAKE_SENT="$tmp/sent" FAKE_SLEPT="$tmp/slept" FAKE_CALLS="$tmp/calls" FAKE_NOW="$(at 07:15:36)" FAKE_SLEEP_REAL=5 \
+  "$BASH" "$hook"
+for ((i = 0; i < 30; i++)); do w=$(ps -eo pid=,args= | command -p awk -v h="$hook" '$0 ~ h" --wait" && $0 !~ /awk/ {print $1; exit}'); [[ -n "$w" ]] && break; command -p sleep 0.1; done
+# A reboot signals every process; the wait's own sleep dies with it, so bash runs its trap.
+[[ -n "$w" ]] && { kill -TERM "$w"; pkill -TERM -P "$w"; }
+for ((i = 0; i < 30; i++)); do kill -0 "$w" 2>/dev/null || break; command -p sleep 0.1; done
+if [[ -n "$w" ]] && ! kill -0 "$w" 2>/dev/null && [[ -f "$tmp/state/wait-sent-w9_p1-0716" && -z "$(sent)" ]]; then pass "a wait stopped by SIGTERM keeps its marker"; else fail "sigterm" "pid [$w] $(ls "$tmp/state")"; fi
+run "$(ev w9:p1 done devin)" "$limited" "$(at 07:15:36 | command -p awk '{print $1 + 84 + 121}')"
+if [[ "$(sent)" == "$one" ]]; then pass "the next event after it is overdue re-arms it"; else fail "sigterm rearm" "got [$(sent)] $(ls "$tmp/state")"; fi
+
+reset_state
 FAKE_SLEEP_RM=1 run "$(ev w9:p1 done devin)" "$limited" "$(at 07:15:36)"
 if [[ -z "$(sent)" && -z "$(find "$tmp/state" -name 'sent-*')" ]]; then pass "a screen read that fails after the wait gives the claim back"; else fail "read fail" "got [$(sent)] $(ls "$tmp/state")"; fi
 
 reset_state
 target=$(at 07:16:00)
-mkdir "$tmp/state/sent-w9_p1-$target"; echo "$((target + 60))" > "$tmp/state/wait-sent-w9_p1-$target"
+mkdir "$tmp/state/sent-w9_p1-0716"; echo "$((target + 60))" > "$tmp/state/wait-sent-w9_p1-0716"
 run "$(ev w9:p1 done devin)" "$limited" "$((target + 60 + 121))"
 if [[ "$(sent)" == "$one" ]]; then pass "a wait marker 2 min past its end (a killed wait) is re-armed"; else fail "dead wait" "got [$(sent)] $(ls "$tmp/state")"; fi
 reset_state
-mkdir "$tmp/state/sent-w9_p1-$target"; echo "$((target + 60))" > "$tmp/state/wait-sent-w9_p1-$target"
+mkdir "$tmp/state/sent-w9_p1-0716"; echo "$((target + 60))" > "$tmp/state/wait-sent-w9_p1-0716"
 run "$(ev w9:p1 done devin)" "$limited" "$((target + 60 + 120))" &
-command -p sleep 1; rm -f "$tmp/state/wait-sent-w9_p1-$target"; wait
+command -p sleep 1; rm -f "$tmp/state/wait-sent-w9_p1-0716"; wait
 if [[ -z "$(sent)" && -z "$(slept)" ]]; then pass "a wait marker 2 min past its end exactly is still a live wait"; else fail "live wait" "got [$(sent)] [$(slept)]"; fi
 
 reset_state
