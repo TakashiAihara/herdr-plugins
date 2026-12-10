@@ -28,7 +28,8 @@ done <<< "$screen"
 n=${#tail4[@]}
 (( n >= 3 )) || exit 0
 bottom="${tail4[n-3]}|${tail4[n-2]}|${tail4[n-1]}"
-[[ "$bottom" == "❯ 1. I am using this for local development|2. Exit|Enter to confirm"* ]] || exit 0
+# Claude Code wrote the footer capitalised before and lower-case since ("enter to confirm").
+[[ "$bottom" == "❯ 1. I am using this for local development|2. Exit|"[Ee]"nter to confirm"* ]] || exit 0
 
 # Each event runs its own hook, and herdr can report the same status twice, so one
 # dialog can reach here more than once; a second Enter would answer whatever prompt

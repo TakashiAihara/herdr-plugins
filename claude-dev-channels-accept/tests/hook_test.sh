@@ -26,7 +26,7 @@ dialog='  WARNING: Loading development channels
   ❯ 1. I am using this for local development
     2. Exit
 
-  Enter to confirm · Esc to cancel'
+  enter to confirm · esc to cancel'
 permission='  Bash command
     rm -rf build
 
@@ -67,10 +67,11 @@ check "non-claude agent is left alone" "$(ev w9:p1 blocked codex)" "$dialog" ""
 check "dialog body without its title is left alone" "$(ev w9:p1 blocked claude)" "${dialog#*only.}" ""
 exit_selected="${dialog/❯ 1./  1.}"
 check "dialog with Exit selected is left alone" "$(ev w9:p1 blocked claude)" "${exit_selected/  2. Exit/❯ 2. Exit}" ""
-check "dialog cut before its footer is left alone" "$(ev w9:p1 blocked claude)" "${dialog%Enter to confirm*}" ""
+check "dialog cut before its footer is left alone" "$(ev w9:p1 blocked claude)" "${dialog%enter to confirm*}" ""
 check "trailing spaces and CR on the lines are ignored" "$(ev w9:p1 blocked claude)" "$(printf '%s\n' "$dialog" | sed "s/\$/   $(printf '\r')/")" "w9:p1 Enter"
-check "footer with more text after it still counts" "$(ev w9:p1 blocked claude)" "${dialog/Esc to cancel/Esc to cancel · ctrl+c to quit}" "w9:p1 Enter"
-check "footer that does not start the last line is left alone" "$(ev w9:p1 blocked claude)" "${dialog/Enter to confirm/Press Enter to confirm}" ""
+check "footer with more text after it still counts" "$(ev w9:p1 blocked claude)" "${dialog/esc to cancel/esc to cancel · ctrl+c to quit}" "w9:p1 Enter"
+check "capitalised footer of older Claude Code still counts" "$(ev w9:p1 blocked claude)" "${dialog/enter to confirm · esc/Enter to confirm · Esc}" "w9:p1 Enter"
+check "footer that does not start the last line is left alone" "$(ev w9:p1 blocked claude)" "${dialog/enter to confirm/Press enter to confirm}" ""
 check "nested agent without a top-level one is ignored" '{"event":"x","data":{"type":"pane_agent_status_changed","pane_id":"w9:p1","workspace_id":"w9","agent_status":"blocked","state_labels":{"agent":"claude"}}}' "$dialog" ""
 check "empty event is ignored" "" "$dialog" ""
 
