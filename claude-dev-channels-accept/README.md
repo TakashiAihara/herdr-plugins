@@ -25,7 +25,7 @@ Herdr marks the pane `blocked` while the dialog is up. On every `pane.agent_stat
 
 1. the pane's agent is `claude` and its status is `blocked`
 2. the visible screen contains `WARNING: Loading development channels`
-3. the last three non-empty lines on screen are the dialog's own: `❯ 1. I am using this for local development`, `2. Exit`, `Enter to confirm · Esc to cancel`
+3. the last three non-empty lines on screen are the dialog's own: `❯ 1. I am using this for local development`, `2. Exit`, `enter to confirm · esc to cancel` (older Claude Code capitalises it: `Enter to confirm`)
 
 Only then does it send `Enter`, which picks the highlighted first option. A tool-permission prompt or question puts its own options on the bottom lines, so it is left for you even when the dialog's words are still visible higher up (for example after Claude printed this README).
 
