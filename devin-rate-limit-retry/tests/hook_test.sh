@@ -13,7 +13,7 @@ cat > "$tmp/bin/herdr" <<'FAKE'
 #!/usr/bin/env bash
 printf '%s\t' "$@" >> "$FAKE_CALLS"; echo >> "$FAKE_CALLS"
 case "$1 $2" in
-  "pane read") [ "$4 $5 $6 $7" = "--source visible --lines 40" ] && cat "$FAKE_SCREEN" ;;
+  "pane read") [ "$4 $5 $6 $7" = "--source visible --lines 40" ] && cat "$FAKE_SCREEN" 2>/dev/null ;;
   "pane run") [ -n "${FAKE_SEND_FAIL:-}" ] && exit 1; printf '%s\t%s\n' "$3" "$4" >> "$FAKE_SENT" ;;
 esac
 FAKE
@@ -26,6 +26,7 @@ cat > "$tmp/bin/sleep" <<'FAKE'
 #!/usr/bin/env bash
 echo "$1" >> "$FAKE_SLEPT"
 [ -n "${FAKE_SLEEP_SWAP:-}" ] && cp "$FAKE_SLEEP_SWAP" "$FAKE_SCREEN"
+[ -n "${FAKE_SLEEP_RM:-}" ] && rm -f "$FAKE_SCREEN"
 [ -n "${FAKE_SLEEP_REAL:-}" ] && command -p sleep "$FAKE_SLEEP_REAL"
 exit 0
 FAKE
@@ -81,7 +82,7 @@ run() {
   printf '%s\n' "$2" > "$tmp/screen"
   PATH="$tmp/bin:$PATH" HERDR_PLUGIN_EVENT_JSON="$1" HERDR_BIN_PATH="$tmp/bin/herdr" HERDR_PLUGIN_STATE_DIR="$tmp/state" \
     FAKE_SCREEN="$tmp/screen" FAKE_SENT="$tmp/sent" FAKE_SLEPT="$tmp/slept" FAKE_CALLS="$tmp/calls" FAKE_NOW="$3" \
-    "$BASH" "$hook"
+    "$BASH" "$hook" 2> "$tmp/err"
   rc=$?
   wait_retry
 }
@@ -104,13 +105,13 @@ check() {
 }
 
 one=$'w9:p1\t'"$text"
-check "done devin on the limit waits until the reset and sends once" "$(ev w9:p1 done devin)" "$limited" "$(at 07:15:36)" "$one" "29"
-check "idle devin on the limit is retried too" "$(ev w9:p1 idle devin)" "$limited" "$(at 07:15:36)" "$one" "29"
-check "labels after the fields do not matter" "$(ev w9:p1 done devin ',"state_labels":{"done":"x"}')" "$limited" "$(at 07:15:36)" "$one" "29"
+check "done devin on the limit waits until the reset and sends once" "$(ev w9:p1 done devin)" "$limited" "$(at 07:15:36)" "$one" "84"
+check "idle devin on the limit is retried too" "$(ev w9:p1 idle devin)" "$limited" "$(at 07:15:36)" "$one" "84"
+check "labels after the fields do not matter" "$(ev w9:p1 done devin ',"state_labels":{"done":"x"}')" "$limited" "$(at 07:15:36)" "$one" "84"
 check "working devin is left alone" "$(ev w9:p1 working devin)" "$limited" "$(at 07:15:36)" "" ""
 check "blocked devin is left alone" "$(ev w9:p1 blocked devin)" "$limited" "$(at 07:15:36)" "" ""
 check "another agent is left alone" "$(ev w9:p1 done claude)" "$limited" "$(at 07:15:36)" "" ""
-check "a limit message wrapped over several lines still counts" "$(ev w9:p1 done devin)" "$wrapped" "$(at 07:15:36)" "$one" "29"
+check "a limit message wrapped over several lines still counts" "$(ev w9:p1 done devin)" "$wrapped" "$(at 07:15:36)" "$one" "84"
 check "an old limit message with output below it is left alone" "$(ev w9:p1 done devin)" "$stale" "$(at 07:15:36)" "" ""
 check "text typed into the prompt is left alone" "$(ev w9:p1 done devin)" "$typed" "$(at 07:15:36)" "" ""
 check "a prompt that says devin is working is left alone" "$(ev w9:p1 done devin)" "$working" "$(at 07:15:36)" "" ""
@@ -119,13 +120,24 @@ check "a limit without its Something went wrong line is left alone" "$(ev w9:p1 
 check "a typed prompt below an old copy of the screen is left alone" "$(ev w9:p1 done devin)" "$typed_below_old" "$(at 07:15:36)" "" ""
 check "an old limit message with one line of output below it is left alone" "$(ev w9:p1 done devin)" "$no_cwd" "$(at 07:15:36)" "" ""
 check "a limit message at the top of the screen without its title is left alone" "$(ev w9:p1 done devin)" "$top_no_title" "$(at 07:15:36)" "" ""
-check "a limit message folded over 9 lines still counts" "$(ev w9:p1 done devin)" "$(folded 9)" "$(at 07:15:36)" "$one" "29"
+check "a limit message folded over 9 lines still counts" "$(ev w9:p1 done devin)" "$(folded 9)" "$(at 07:15:36)" "$one" "84"
 check "a block of 10 lines above the prompt is not searched for the title" "$(ev w9:p1 done devin)" "$(folded 10)" "$(at 07:15:36)" "" ""
 check "another limit that also gives a reset time is left alone" "$(ev w9:p1 done devin)" "$other_limit" "$(at 07:15:36)" "" ""
-check "CR at the end of each line is ignored" "$(ev w9:p1 done devin)" "$crlf" "$(at 07:15:36)" "$one" "29"
-check "a reset 30 min ago is retried in 5 s" "$(ev w9:p1 done devin)" "$limited" "$(at 07:46:00)" "$one" "5"
-check "a reset 30 min and 1 s ago waits for the next day" "$(ev w9:p1 done devin)" "$limited" "$(at 07:46:01)" "$one" "$((86400 - 1800 - 1 + 5))"
-check "a reset just past midnight UTC is the next day" "$(ev w9:p1 done devin)" "${limited/at 07:16/at 00:00}" "$(at 23:59:50)" "$one" "15"
+check "CR at the end of each line is ignored" "$(ev w9:p1 done devin)" "$crlf" "$(at 07:15:36)" "$one" "84"
+check "a reset 30 min ago is retried in 60 s" "$(ev w9:p1 done devin)" "$limited" "$(at 07:46:00)" "$one" "60"
+check "a reset 15 h ago (a message left on screen) is retried in 60 s" "$(ev w9:p1 done devin)" "$limited" "$(at 22:16:00)" "$one" "60"
+check "a reset 6 h ahead is waited for" "$(ev w9:p1 done devin)" "$limited" "$(at 01:16:00)" "$one" "$((21600 + 60))"
+check "a reset 6 h and 1 s ahead is read as past and retried in 60 s" "$(ev w9:p1 done devin)" "$limited" "$(at 01:15:59)" "$one" "60"
+check "a reset just past midnight UTC is the next day" "$(ev w9:p1 done devin)" "${limited/at 07:16/at 00:00}" "$(at 23:59:50)" "$one" "70"
+check "a reset at 23:59 seen just after midnight is past" "$(ev w9:p1 done devin)" "${limited/at 07:16/at 23:59}" "$(at 00:00:10)" "$one" "60"
+check "a trace ID between the reset time and the last sentence still counts" "$(ev w9:p1 done devin)" "${limited/UTC). Send/UTC). (trace ID: 6b1a0661000000005cfa198f7328b316). Send}" "$(at 07:15:36)" "$one" "84"
+check "a placeholder cut short with … still counts as an empty prompt" "$(ev w9:p1 done devin)" "$(screen_with '' '❭ Ask Devin to build features, fix bugs, or work on your…')" "$(at 07:15:36)" "$one" "84"
+check "a placeholder cut after its first words still counts" "$(ev w9:p1 done devin)" "$(screen_with '' '❭ Ask Devin to build…')" "$(at 07:15:36)" "$one" "84"
+check "typed text that starts like the placeholder and is cut with … is left alone" "$(ev w9:p1 done devin)" "$(screen_with '' '❭ Ask Devin to fix the failing test and then…')" "$(at 07:15:36)" "" ""
+check "a start of the placeholder without … is left alone" "$(ev w9:p1 done devin)" "$(screen_with '' '❭ Ask Devin to build features')" "$(at 07:15:36)" "" ""
+check "a placeholder cut before its first words is left alone" "$(ev w9:p1 done devin)" "$(screen_with '' '❭ Ask Devin…')" "$(at 07:15:36)" "" ""
+check "typed text cut short with … is left alone" "$(ev w9:p1 done devin)" "$(screen_with '' '❭ please also fix the test and then…')" "$(at 07:15:36)" "" ""
+check "a placeholder with other text after it is left alone" "$(ev w9:p1 done devin)" "$(screen_with '' '❭ Ask Devin to build features, fix bugs, or work on your code x')" "$(at 07:15:36)" "" ""
 check "nested agent without a top-level one is ignored" '{"event":"x","data":{"type":"pane_agent_status_changed","pane_id":"w9:p1","workspace_id":"w9","agent_status":"done","state_labels":{"agent":"devin"}}}' "$limited" "$(at 07:15:36)" "" ""
 check "empty event is ignored" "" "$limited" "$(at 07:15:36)" "" ""
 
@@ -133,10 +145,10 @@ reset_state
 run "$(ev w9:p1 done devin)" "$limited" "$(at 07:15:36)"
 run "$(ev w9:p1 idle devin)" "$limited" "$(at 07:20:00)"
 run "$(ev w9:p1 done devin)" "$limited" "$(at 07:40:00)"
-if [[ "$(sent)" == "$one" && "$(slept)" == "29" ]]; then pass "later events for the same limit message send nothing"; else fail "same message" "got [$(sent)] [$(slept)]"; fi
+if [[ "$(sent)" == "$one" && "$(slept)" == "84" ]]; then pass "later events for the same limit message send nothing"; else fail "same message" "got [$(sent)] [$(slept)]"; fi
 
 run "$(ev w9:p1 done devin)" "$next_limit" "$(at 08:15:00)"
-if [[ "$(sent)" == "$one"$'\n'"$one" && "$(slept)" == "29,65" ]]; then pass "the next limit message (a later reset) is retried again"; else fail "next message" "got [$(sent)] [$(slept)]"; fi
+if [[ "$(sent)" == "$one"$'\n'"$one" && "$(slept)" == "84,120" ]]; then pass "the next limit message (a later reset) is retried again"; else fail "next message" "got [$(sent)] [$(slept)]"; fi
 
 : > "$tmp/sent"
 run "$(ev w9:p2 done devin)" "$limited" "$(at 07:15:36)"
@@ -146,7 +158,7 @@ reset_state
 printf '%s\n' "$working" > "$tmp/resumed"
 printf '%s\n' "$limited" > "$tmp/screen"
 FAKE_SLEEP_SWAP="$tmp/resumed" run "$(ev w9:p1 done devin)" "$limited" "$(at 07:15:36)"
-if [[ -z "$(sent)" && "$(slept)" == "29" ]]; then pass "a pane resumed by hand during the wait gets nothing"; else fail "resumed" "got [$(sent)] [$(slept)]"; fi
+if [[ -z "$(sent)" && "$(slept)" == "84" ]]; then pass "a pane resumed by hand during the wait gets nothing"; else fail "resumed" "got [$(sent)] [$(slept)]"; fi
 
 reset_state
 printf '%s\n' "$next_limit" > "$tmp/other"
@@ -161,6 +173,36 @@ if [[ -z "$(sent)" && -z "$(slept)" ]]; then pass "a fourth retry within an hour
 perl -e 'utime(time-61*60, time-61*60, $ARGV[0])' "$tmp/state/sent-w9_p1-$((now - 1))"
 run "$(ev w9:p1 done devin)" "${limited/at 07:16/at 09:10}" "$now"
 if [[ "$(sent)" == "$one" ]]; then pass "a claim older than an hour does not count toward the cap"; else fail "cap window" "got [$(sent)] $(ls "$tmp/state")"; fi
+
+reset_state
+FAKE_SLEEP_RM=1 run "$(ev w9:p1 done devin)" "$limited" "$(at 07:15:36)"
+if [[ -z "$(sent)" && -z "$(find "$tmp/state" -name 'sent-*')" ]]; then pass "a screen read that fails after the wait gives the claim back"; else fail "read fail" "got [$(sent)] $(ls "$tmp/state")"; fi
+
+reset_state
+target=$(at 07:16:00)
+mkdir "$tmp/state/sent-w9_p1-$target"; echo "$((target + 60))" > "$tmp/state/wait-sent-w9_p1-$target"
+run "$(ev w9:p1 done devin)" "$limited" "$((target + 60 + 121))"
+if [[ "$(sent)" == "$one" ]]; then pass "a wait marker 2 min past its end (a killed wait) is re-armed"; else fail "dead wait" "got [$(sent)] $(ls "$tmp/state")"; fi
+reset_state
+mkdir "$tmp/state/sent-w9_p1-$target"; echo "$((target + 60))" > "$tmp/state/wait-sent-w9_p1-$target"
+run "$(ev w9:p1 done devin)" "$limited" "$((target + 60 + 120))" &
+command -p sleep 1; rm -f "$tmp/state/wait-sent-w9_p1-$target"; wait
+if [[ -z "$(sent)" && -z "$(slept)" ]]; then pass "a wait marker 2 min past its end exactly is still a live wait"; else fail "live wait" "got [$(sent)] [$(slept)]"; fi
+
+reset_state
+now=$(at 07:15:36)
+printf '%s\n' "$limited" > "$tmp/screen"
+PATH="$tmp/bin:$PATH" HERDR_PLUGIN_EVENT_JSON="$(ev w9:p1 done devin)" HERDR_BIN_PATH="$tmp/bin/herdr" HERDR_PLUGIN_STATE_DIR="$tmp/state" \
+  FAKE_SCREEN="$tmp/screen" FAKE_SENT="$tmp/sent" FAKE_SLEPT="$tmp/slept" FAKE_CALLS="$tmp/calls" FAKE_NOW="$now" FAKE_SLEEP_REAL=2 \
+  "$BASH" "$hook"
+run "$(ev w9:p1 idle devin)" "$limited" "$((now + 84 + 120))"
+if [[ "$(sent)" == "$one" ]]; then pass "an event while the wait runs (up to 2 min past its end) does not re-arm it"; else fail "live wait marker" "got [$(sent)] [$(slept)]"; fi
+
+reset_state
+run "$(ev w9:p1 done devin)" "${limited/ ● ~\/work\/example/ ✱ Did you know}" "$(at 07:15:36)"
+if [[ -z "$(sent)" && "$(cat "$tmp/err")" == "w9:p1: a rate limit message is on screen but its layout was not recognized" ]]; then pass "an unrecognized layout around a limit message is logged"; else fail "log" "got [$(sent)] err [$(cat "$tmp/err")]"; fi
+run "$(ev w9:p1 done devin)" "$stale" "$(at 07:15:36)"
+if [[ -z "$(cat "$tmp/err")" ]]; then pass "an old limit message scrolled up is not logged"; else fail "no log" "err [$(cat "$tmp/err")]"; fi
 
 reset_state
 FAKE_SEND_FAIL=1 run "$(ev w9:p1 done devin)" "$limited" "$(at 07:15:36)"

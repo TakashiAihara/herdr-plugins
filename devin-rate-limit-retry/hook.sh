@@ -34,7 +34,10 @@ rate_limit_time() {
     fi
   done
   (( i >= 0 )) || return 1
-  [[ "${lines[i]}" == "$prompt" ]] || return 1
+  # A narrow pane cuts the placeholder short and ends it with "…"; a cut that still
+  # starts with its first words means the prompt is empty (not text the user typed).
+  local cut="${lines[i]%…}"
+  [[ "${lines[i]}" == "$prompt" || ( "$cut" != "${lines[i]}" && "$cut" == "❭ Ask Devin to "* && "$prompt" == "$cut"* ) ]] || return 1
 
   j=$((i - 1))
   while (( j >= 0 )) && [[ "${lines[j]}" == "─"* ]]; do
@@ -59,7 +62,8 @@ rate_limit_time() {
   # A narrow pane folds the long message onto indented continuation lines; ignoring
   # whitespace keeps the fold itself from deciding whether this is the limit message.
   compact="${body//[[:space:]]/}"
-  re='^Reachedfreemodelratelimit\..*\(at([0-9]{2}):([0-9]{2})UTC\)\.Sendamessagetoretry$'
+  # Devin sometimes puts "(trace ID: ...)." between the reset time and the last sentence.
+  re='^Reachedfreemodelratelimit\..*\(at([0-9]{2}):([0-9]{2})UTC\)\..*Sendamessagetoretry$'
   [[ "$compact" =~ $re ]] || return 1
 
   printf '%s %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
@@ -78,14 +82,16 @@ if [[ "${1:-}" == --wait ]]; then
 
   sleep "$delay" || exit 1
 
-  screen="$(read_pane "$pane")" || exit 0
-  times="$(rate_limit_time "$screen")" || exit 0
+  # Nothing was sent, so a read that failed gives the claim back for a later event.
+  screen="$(read_pane "$pane")" || { echo "$pane: reading the screen failed, nothing sent"; rmdir "$state/$key-$target"; exit 1; }
+  times="$(rate_limit_time "$screen")" || { echo "$pane: limit message gone after the wait, nothing sent"; exit 0; }
   read -r hh mm <<< "$times"
-  [[ "$hh:$mm" == "$shown" ]] || exit 0
+  [[ "$hh:$mm" == "$shown" ]] || { echo "$pane: a different limit message after the wait, nothing sent"; exit 0; }
 
   # A failed send gives the claim back so a later event for the same message can
   # try again; the claim stays when the screen changed, since that is not a failure.
-  "$herdr" pane run "$pane" "$send_text" || { rmdir "$state/$key-$target"; exit 1; }
+  "$herdr" pane run "$pane" "$send_text" || { echo "$pane: send failed"; rmdir "$state/$key-$target"; exit 1; }
+  echo "$pane: sent the retry for the reset at $shown UTC"
   exit 0
 fi
 
@@ -101,18 +107,31 @@ pane="${BASH_REMATCH[1]}"
 [[ "${BASH_REMATCH[3]}" == "devin" ]] || exit 0
 
 screen="$(read_pane "$pane")" || exit 0
-times="$(rate_limit_time "$screen")" || exit 0
+if ! times="$(rate_limit_time "$screen")"; then
+  # The limit's last sentence near the bottom but no match means Devin changed the
+  # wording or layout; say so in the plugin log instead of going quiet.
+  tail_text="$(printf '%s\n' "$screen" | grep -v '^[[:space:]]*$' | tail -n 7)"
+  [[ "$tail_text" == *"Send a message to retry"* && "$tail_text" == *"rate limit"* ]] &&
+    echo "$pane: a rate limit message is on screen but its layout was not recognized" >&2
+  exit 0
+fi
 read -r hh mm <<< "$times"
 
 now=$(date -u +%s) || exit 0
 day_start=$((now - now % 86400))
 target=$((day_start + 10#$hh * 3600 + 10#$mm * 60))
-if (( target < now - 1800 )); then
-  target=$((target + 86400))
+ahead=$(( ((target - now) % 86400 + 86400) % 86400 ))
+# The screen shows only HH:MM. A reset up to 6 h ahead is waited for; anything else is
+# read as already past (a message left on screen, often for hours), retried now. The
+# 60 s margin covers a reset that HH:MM shows rounded down to the minute.
+# shortcut: a limit longer than 6 h gets one early retry that fails, then the claim holds.
+if (( ahead <= 21600 )); then
+  target=$((now + ahead))
+  delay=$((ahead + 60))
+else
+  target=$((now + ahead - 86400))
+  delay=60
 fi
-delay=$((target - now))
-(( delay < 0 )) && delay=0
-delay=$((delay + 5))
 
 [[ -n "$state" && -d "$state" ]] || { echo "HERDR_PLUGIN_STATE_DIR is not a directory" >&2; exit 1; }
 find "$state" -maxdepth 1 -name 'sent-*' -mmin +1440 -exec rm -rf {} + 2>/dev/null
@@ -125,12 +144,22 @@ count=$(find "$state" -maxdepth 1 -name "$key-*" -mmin -60 2>/dev/null | wc -l)
 # stops that loop instead of letting the pane keep sending for as long as it repeats.
 (( count >= 3 )) && exit 0
 
+# A wait killed with the machine or the Herdr server leaves its marker behind. The
+# marker holds the time the wait ends; 2 minutes past it, nothing will send, so re-arm.
+ends="$(cat "$state/wait-$key-$target" 2>/dev/null)"
+if [[ "$ends" =~ ^[0-9]+$ ]] && (( now > ends + 120 )); then
+  rm -f "$state/wait-$key-$target"
+  rmdir "$state/$key-$target" 2>/dev/null
+fi
 # The reset time is part of the atomic claim: later events for the same message
 # send nothing, while the next limit has a later reset and gets one retry of its own.
 mkdir "$state/$key-$target" 2>/dev/null || exit 0
-if ! : > "$state/wait-$key-$target"; then
+if ! echo "$((now + delay))" > "$state/wait-$key-$target"; then
   rmdir "$state/$key-$target" 2>/dev/null
   exit 1
 fi
-nohup "$BASH" "$0" --wait "$pane" "$hh:$mm" "$target" "$delay" </dev/null >>"$state/retry.log" 2>&1 &
+# A session of its own keeps the wait alive if Herdr ends the hook's process group.
+detach=(nohup)
+command -v setsid >/dev/null 2>&1 && detach=(setsid nohup)
+"${detach[@]}" "$BASH" "$0" --wait "$pane" "$hh:$mm" "$target" "$delay" </dev/null >>"$state/retry.log" 2>&1 &
 exit 0
