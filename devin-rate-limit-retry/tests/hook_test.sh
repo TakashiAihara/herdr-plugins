@@ -14,7 +14,8 @@ cat > "$tmp/bin/herdr" <<'FAKE'
 printf '%s\t' "$@" >> "$FAKE_CALLS"; echo >> "$FAKE_CALLS"
 case "$1 $2" in
   "pane read") [ "$4 $5 $6 $7" = "--source visible --lines 40" ] && cat "$FAKE_SCREEN" 2>/dev/null ;;
-  "pane run") [ -n "${FAKE_SEND_FAIL:-}" ] && exit 1; printf '%s\t%s\n' "$3" "$4" >> "$FAKE_SENT" ;;
+  "agent prompt") [ "$5 $6 $7 $8 $9 ${10} ${11}" = "--wait --until working --until blocked --timeout 20000" ] || exit 2
+    [ -n "${FAKE_SEND_FAIL:-}" ] && exit 1; printf '%s\t%s\n' "$3" "$4" >> "$FAKE_SENT" ;;
 esac
 FAKE
 cat > "$tmp/bin/date" <<'FAKE'
@@ -225,9 +226,9 @@ if [[ -z "$(cat "$tmp/err")" ]]; then pass "an old limit message scrolled up is 
 
 reset_state
 FAKE_SEND_FAIL=1 run "$(ev w9:p1 done devin)" "$limited" "$(at 07:15:36)"
-if [[ -z "$(sent)" && -z "$(find "$tmp/state" -name 'sent-*')" ]]; then pass "a failed send gives the claim back"; else fail "failed send" "got [$(sent)] $(ls "$tmp/state")"; fi
+if [[ -z "$(sent)" && -d "$tmp/state/sent-w9_p1-0716" ]] && command -p grep -qx 'w9:p1: the retry was not confirmed as submitted; check the pane' "$tmp/state/retry.log"; then pass "an unconfirmed submission keeps the claim and is logged"; else fail "unconfirmed send" "got [$(sent)] $(ls "$tmp/state")"; fi
 run "$(ev w9:p1 done devin)" "$limited" "$(at 07:15:40)"
-if [[ "$(sent)" == "$one" ]]; then pass "the next event for that message retries"; else fail "retry after failure" "got [$(sent)] $(ls "$tmp/state")"; fi
+if [[ -z "$(sent)" ]]; then pass "the next event for that message sends nothing more"; else fail "no resend after unconfirmed" "got [$(sent)] $(ls "$tmp/state")"; fi
 
 reset_state
 printf '%s\n' "$limited" > "$tmp/screen"

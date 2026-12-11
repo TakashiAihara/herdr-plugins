@@ -93,7 +93,12 @@ if [[ "${1:-}" == --wait ]]; then
 
   # A failed send gives the claim back so a later event for the same message can
   # try again; the claim stays when the screen changed, since that is not a failure.
-  "$herdr" pane run "$pane" "$send_text" || { echo "$pane: send failed"; rmdir "$state/$id"; exit 1; }
+  # pane run raced its Enter against Devin's input and left the text unsent in the
+  # prompt; agent prompt sends text and Enter as one submission and confirms Devin
+  # started working. An unconfirmed submission keeps the claim: the text may already
+  # be in the prompt, and sending it again is the duplicate this plugin must avoid.
+  "$herdr" agent prompt "$pane" "$send_text" --wait --until working --until blocked --timeout 20000 >/dev/null ||
+    { echo "$pane: the retry was not confirmed as submitted; check the pane"; exit 1; }
   echo "$pane: sent the retry for the reset at $shown UTC"
   exit 0
 fi
