@@ -8,7 +8,7 @@ Resumes a Devin CLI session that stopped on the free-model rate limit. Devin pri
 herdr plugin install TakashiAihara/herdr-plugins/devin-rate-limit-retry
 ```
 
-Requires Herdr 0.9.3 or later and `bash`.
+Requires Herdr 0.9.5 or later and `bash`.
 
 ## What it does
 
@@ -47,7 +47,9 @@ The message stays on screen for a long time and Herdr reports the same pane seve
 - The screen shows only `HH:MM`, so a reset up to 6 hours ahead is waited for and any other time is read as already past (a message left on screen, often for hours) and retried after 60 seconds. A limit longer than 6 hours gets one early retry that fails; the claim then keeps that message from being retried again.
 - The wait is a background process. If it is killed (the machine or the Herdr server restarts), the retry waits for the next status event for that pane, which starts a new wait once the old one is 2 minutes overdue.
 - The claim is named by the pane and the reset time as shown (`07:16`) and is kept for 24 hours, so a message with the same reset time on the next day in the same pane is retried only if the previous day's claim is more than 24 hours old.
-- A failed send or screen read gives the claim back, so the next status event for the same message tries again, if one comes. Each wait's outcome (sent, nothing sent and why, failed) is logged to `retry.log` in the plugin's state directory. A rate-limit message near the bottom of the screen whose layout is not recognized is reported in `herdr plugin log list --plugin takashiaihara.devin-rate-limit-retry`.
+- The message is sent with `herdr agent prompt`, which submits the text and Enter together and waits (20 seconds at most) for Devin to start working or to stop at a dialog.
+- If herdr refused it before typing anything (`agent_blocked`, `agent_not_found` or `server_not_running`), or the screen could not be read, the claim is given back, so the next status event for the same message tries again, if one comes.
+- Any other failure (`agent_prompt_stalled`, `timeout`, or an error herdr reports some other way) may have come after the text was typed, so the claim is kept, nothing more is sent for that message, and it counts toward the hourly cap; check the pane. The error is in `retry.log`. Each wait's outcome (sent, nothing sent and why, failed) is logged to `retry.log` in the plugin's state directory. A rate-limit message near the bottom of the screen whose layout is not recognized is reported in `herdr plugin log list --plugin takashiaihara.devin-rate-limit-retry`.
 
 ## Test
 

@@ -91,11 +91,29 @@ if [[ "${1:-}" == --wait ]]; then
   read -r hh mm <<< "$times"
   [[ "$hh:$mm" == "$shown" ]] || { echo "$pane: a different limit message after the wait, nothing sent"; exit 0; }
 
-  # A failed send gives the claim back so a later event for the same message can
-  # try again; the claim stays when the screen changed, since that is not a failure.
-  "$herdr" pane run "$pane" "$send_text" || { echo "$pane: send failed"; rmdir "$state/$id"; exit 1; }
-  echo "$pane: sent the retry for the reset at $shown UTC"
-  exit 0
+  # On a real Devin pane, pane run left the text in the prompt without submitting it.
+  # agent prompt submits text and Enter together and waits for Devin to start (or to
+  # block on a dialog); --timeout only caps a herdr call that never returns.
+  if out="$("$herdr" agent prompt "$pane" "$send_text" --wait --until working --until blocked --timeout 20000 2>&1)"; then
+    echo "$pane: sent the retry for the reset at $shown UTC"
+    exit 0
+  fi
+  re_code='"code":"([a-z_]+)"'
+  code=unknown
+  [[ "$out" =~ $re_code ]] && code="${BASH_REMATCH[1]}"
+  case "$code" in
+    # These are refused before any input is sent, so the claim goes back for a later
+    # event to try again.
+    agent_blocked|agent_not_found|server_not_running)
+      echo "$pane: the retry was not sent ($code): $out"
+      rmdir "$state/$id"
+      exit 1 ;;
+    # Anything else (stalled, timeout, an unknown code or no JSON) may have come after
+    # the text was typed: a wrong keep loses one retry, a wrong give-back sends twice.
+    *)
+      echo "$pane: the retry may have been sent but was not confirmed ($code); check the pane: $out"
+      exit 1 ;;
+  esac
 fi
 
 json="${HERDR_PLUGIN_EVENT_JSON:-}"

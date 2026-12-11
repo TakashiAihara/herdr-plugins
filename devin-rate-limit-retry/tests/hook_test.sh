@@ -14,7 +14,18 @@ cat > "$tmp/bin/herdr" <<'FAKE'
 printf '%s\t' "$@" >> "$FAKE_CALLS"; echo >> "$FAKE_CALLS"
 case "$1 $2" in
   "pane read") [ "$4 $5 $6 $7" = "--source visible --lines 40" ] && cat "$FAKE_SCREEN" 2>/dev/null ;;
-  "pane run") [ -n "${FAKE_SEND_FAIL:-}" ] && exit 1; printf '%s\t%s\n' "$3" "$4" >> "$FAKE_SENT" ;;
+  "agent prompt") [ "$5 $6 $7 $8 $9 ${10} ${11}" = "--wait --until working --until blocked --timeout 20000" ] || exit 2
+    # FAKE_SEND_FAIL=<code>: stalled / timeout fail after the text went in (recorded),
+    # every other code fails before anything is sent, as herdr does.
+    case "${FAKE_SEND_FAIL:-}" in
+      '') ;;
+      agent_prompt_stalled|timeout) printf '%s\t%s\n' "$3" "$4" >> "$FAKE_SENT"; printf '{"error":{"code":"%s","message":"x"}}\n' "$FAKE_SEND_FAIL"; exit 1 ;;
+      # herdr 0.9.5 prints server_not_running on stderr, agent_not_found on stdout.
+      server_not_running) printf '{"error":{"code":"%s","message":"x"}}\n' "$FAKE_SEND_FAIL" >&2; exit 1 ;;
+      no_json) printf '%s\t%s\n' "$3" "$4" >> "$FAKE_SENT"; echo "connection reset" >&2; exit 1 ;;
+      *) printf '{"error":{"code":"%s","message":"x"}}\n' "$FAKE_SEND_FAIL"; exit 1 ;;
+    esac
+    printf '%s\t%s\n' "$3" "$4" >> "$FAKE_SENT" ;;
 esac
 FAKE
 cat > "$tmp/bin/date" <<'FAKE'
@@ -224,10 +235,26 @@ run "$(ev w9:p1 done devin)" "$stale" "$(at 07:15:36)"
 if [[ -z "$(cat "$tmp/err")" ]]; then pass "an old limit message scrolled up is not logged"; else fail "no log" "err [$(cat "$tmp/err")]"; fi
 
 reset_state
-FAKE_SEND_FAIL=1 run "$(ev w9:p1 done devin)" "$limited" "$(at 07:15:36)"
-if [[ -z "$(sent)" && -z "$(find "$tmp/state" -name 'sent-*')" ]]; then pass "a failed send gives the claim back"; else fail "failed send" "got [$(sent)] $(ls "$tmp/state")"; fi
-run "$(ev w9:p1 done devin)" "$limited" "$(at 07:15:40)"
-if [[ "$(sent)" == "$one" ]]; then pass "the next event for that message retries"; else fail "retry after failure" "got [$(sent)] $(ls "$tmp/state")"; fi
+reset_state
+run "$(ev w9:p1 done devin)" "$limited" "$(at 07:15:36)"
+if command -p grep -qx 'w9:p1: sent the retry for the reset at 07:16 UTC' "$tmp/state/retry.log"; then pass "a confirmed retry is logged"; else fail "sent log" "$(cat "$tmp/state/retry.log")"; fi
+
+for code in agent_prompt_stalled timeout no_json agent_send_keys_failed; do
+  reset_state
+  FAKE_SEND_FAIL=$code run "$(ev w9:p1 done devin)" "$limited" "$(at 07:15:36)"
+  want="$one"; [[ $code == agent_send_keys_failed ]] && want=""
+  logged=$code; [[ $code == no_json ]] && logged=unknown
+  if [[ "$(sent)" == "$want" && -d "$tmp/state/sent-w9_p1-0716" ]] && command -p grep -q "^w9:p1: the retry may have been sent but was not confirmed ($logged); check the pane: " "$tmp/state/retry.log"; then pass "$code keeps the claim and is logged"; else fail "$code" "got [$(sent)] $(ls "$tmp/state") $(cat "$tmp/state/retry.log")"; fi
+  run "$(ev w9:p1 done devin)" "$limited" "$(at 07:15:40)"
+  if [[ "$(sent)" == "$want" && "$(slept)" == "84" ]]; then pass "after $code the next event for that message starts no second wait"; else fail "$code resend" "got [$(sent)] [$(slept)]"; fi
+done
+for code in agent_blocked agent_not_found server_not_running; do
+  reset_state
+  FAKE_SEND_FAIL=$code run "$(ev w9:p1 done devin)" "$limited" "$(at 07:15:36)"
+  if [[ -z "$(sent)" && -z "$(find "$tmp/state" -name 'sent-*')" ]] && command -p grep -q "^w9:p1: the retry was not sent ($code): " "$tmp/state/retry.log"; then pass "$code gives the claim back and is logged"; else fail "$code" "got [$(sent)] $(ls "$tmp/state") $(cat "$tmp/state/retry.log")"; fi
+  run "$(ev w9:p1 done devin)" "$limited" "$(at 07:15:40)"
+  if [[ "$(sent)" == "$one" ]]; then pass "after $code the next event for that message retries"; else fail "$code retry" "got [$(sent)]"; fi
+done
 
 reset_state
 printf '%s\n' "$limited" > "$tmp/screen"

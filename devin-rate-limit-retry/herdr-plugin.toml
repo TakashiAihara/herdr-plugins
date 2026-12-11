@@ -1,7 +1,7 @@
 id = "takashiaihara.devin-rate-limit-retry"
 name = "Devin rate limit retry"
 version = "0.1.0"
-min_herdr_version = "0.9.3"
+min_herdr_version = "0.9.5"
 description = "Resume a Devin CLI session that stopped on the free-model rate limit: wait until the reset time it shows, then send one message so it retries"
 platforms = ["linux", "macos"]
 

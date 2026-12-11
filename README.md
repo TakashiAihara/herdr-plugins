@@ -15,7 +15,7 @@ They come from running many Claude Code sessions side by side in Herdr: each plu
 | [agent-sort](agent-sort/) | Switches the sort of Herdr's Agents view between presets from a config file, mixing your own pane tokens with Herdr's built-in fields, from a key or a popup (prebuilt binary, no runtime dependencies) | 0.9.5+ | Linux, macOS |
 | [agent-launch](agent-launch/) | Pick a repo and type a task in a popup, and start an agent on it (one of several you configure) in a new workspace, in the directory of the pane you were in (prebuilt binary, no runtime dependencies) | 0.9.5+ | Linux, macOS |
 | [session-resume](session-resume/) | A popup that searches your Claude Code sessions (titles, prompts, replies, tool calls), including ones that have stopped, and resumes one in a new workspace or jumps to the pane it already runs in (prebuilt binary, no runtime dependencies) | 0.9.5+ | Linux, macOS |
-| [devin-rate-limit-retry](devin-rate-limit-retry/) | Resumes a Devin CLI session that stopped on the free-model rate limit: waits until the reset time it shows and sends one message so it retries, at most once per message | 0.9.3+ | Linux, macOS |
+| [devin-rate-limit-retry](devin-rate-limit-retry/) | Resumes a Devin CLI session that stopped on the free-model rate limit: waits until the reset time it shows and sends one message so it retries, at most once per message | 0.9.5+ | Linux, macOS |
 | [agent-search](agent-search/) | A popup that jumps to an agent, searching every pane field and token, and sorting, grouping, prioritizing and reordering the list (prebuilt binary, no runtime dependencies) | 0.9.5+ | Linux, macOS |
 
 Each plugin's README covers what it matches, when it acts, and where it deliberately leaves things to you.
