@@ -50,9 +50,13 @@ The same checks apply (agent `devin`, status `done` or `idle`, empty prompt, thi
 The model returned no response; continue where you left off. (sent by the herdr plugin devin-rate-limit-retry)
 ```
 
-The message carries no time to tell one stop from the next, so the claim for it is held only while it is handled: once the retry was sent, or the message was gone after the wait, the next no-response stop in that pane is retried again. Each sent retry counts toward the 3 per hour below. If the send was not confirmed (`agent_prompt_stalled`, `timeout`, or an unknown error), the claim is kept and no further no-response retry is sent in that pane until the claim is 24 hours old; check the pane.
+The message carries no time to tell one stop from the next, so the claim for it is held only while it is handled: once the retry was sent (confirmed or not), or the message was gone after the wait, the next status event for that pane checks the screen again. If the no-response message is still the live block above an empty prompt, it is retried again, so a stop the retry does not cure gets up to 3 messages an hour. A retry that was typed but not submitted stays in the prompt, which stops the next one.
 
-## How often it sends
+No-response retries have their own cap of 3 per hour, counted when each retry is sent or was not confirmed (a wait whose message is gone does not count). They do not use up the rate-limit retries, and the other way round.
+
+Not checked on a real Devin pane: whether Devin shows this message for anything other than an empty model turn (for example a turn you cancelled).
+
+## How often it sends the rate-limit retry
 
 The message stays on screen for a long time and Herdr reports the same pane several times while it does, so sending is limited:
 
@@ -68,7 +72,7 @@ The message stays on screen for a long time and Herdr reports the same pane seve
 - The claim is named by the pane and the reset time as shown (`07:16`) and is kept for 24 hours, so a message with the same reset time on the next day in the same pane is retried only if the previous day's claim is more than 24 hours old.
 - The message is sent with `herdr agent prompt`, which submits the text and Enter together and waits (20 seconds at most) for Devin to start working or to stop at a dialog.
 - If herdr refused it before typing anything (`agent_blocked`, `agent_not_found` or `server_not_running`), or the screen could not be read, the claim is given back, so the next status event for the same message tries again, if one comes.
-- Any other failure (`agent_prompt_stalled`, `timeout`, or an error herdr reports some other way) may have come after the text was typed, so the claim is kept, nothing more is sent for that message, and it counts toward the hourly cap; check the pane. The error is in `retry.log`. Each wait's outcome (sent, nothing sent and why, failed) is logged to `retry.log` in the plugin's state directory. A rate-limit message near the bottom of the screen whose layout is not recognized is reported in `herdr plugin log list --plugin takashiaihara.devin-rate-limit-retry`.
+- Any other failure (`agent_prompt_stalled`, `timeout`, or an error herdr reports some other way) may have come after the text was typed, so the claim is kept, nothing more is sent for that rate-limit message, and it counts toward the hourly cap; check the pane. (For the no-response message, see its section above.) The error is in `retry.log`. Each wait's outcome (sent, nothing sent and why, failed) is logged to `retry.log` in the plugin's state directory. A rate-limit or no-response message near the bottom of the screen whose layout is not recognized is reported in `herdr plugin log list --plugin takashiaihara.devin-rate-limit-retry`.
 
 ## Test
 

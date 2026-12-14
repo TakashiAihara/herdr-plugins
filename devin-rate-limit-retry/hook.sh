@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Herdr reports a pane whose Devin CLI hit the free-model rate limit as done or idle.
-# The retry is due only when that message is still the live block at the bottom of
-# the screen: when later output sits below it, it is only a transcript of an old stop.
+# Herdr reports a pane whose Devin CLI stopped on the free-model rate limit, or on a
+# model that returned no response, as done or idle. The retry is due only when that
+# message is still the live block at the bottom of the screen: when later output sits
+# below it, it is only a transcript of an old stop.
 set -u
 
 herdr="${HERDR_BIN_PATH:-herdr}"
@@ -68,7 +69,9 @@ stop_message() {
   # whitespace keeps the fold itself from deciding whether this is the limit message.
   compact="${body//[[:space:]]/}"
   if [[ "$title" == "$empty_title" ]]; then
-    [[ "$compact" == 'Themodelendeditsturnwithoutaresponse.Sendamessagetocontinue.' ]] || return 1
+    # Same allowance as the limit message for text such as "(trace ID: ...)." in between.
+    re='^Themodelendeditsturnwithoutaresponse\..*Sendamessagetocontinue\.$'
+    [[ "$compact" =~ $re ]] || return 1
     echo empty
     return 0
   fi
@@ -92,16 +95,28 @@ if [[ "${1:-}" == --wait ]]; then
   # next event sees it overdue and re-arms; only a wait that ran to the end removes it.
   trap 'rm -f "$state/wait-$id" 2>/dev/null' EXIT
   trap 'trap - EXIT; exit 143' TERM HUP INT
+  # Both drop this wait's marker before touching the claim: once the claim is free, a new
+  # event can claim and arm again, and an exit trap running after that would remove the
+  # new wait's marker instead.
+  free_claim() { rm -f "$state/wait-$id"; trap - EXIT; rmdir "$state/$id"; }
+  # Renamed by the time it was used, a no-response claim frees the name for the next stop
+  # and still counts toward the hourly cap. The pid keeps the name unique if the clock
+  # gives the same second twice.
+  spend_claim() {
+    rm -f "$state/wait-$id"; trap - EXIT
+    mv "$state/$id" "$state/$key-e$(date -u +%s)-$$" ||
+      echo "$pane: could not free the no-response claim; no further no-response retry in this pane until it is 24 h old"
+  }
 
   sleep "$delay" || exit 1
 
   # Nothing was sent, so a read that failed gives the claim back for a later event.
-  screen="$(read_pane "$pane")" || { echo "$pane: reading the screen failed, nothing sent"; rmdir "$state/$id"; exit 1; }
+  screen="$(read_pane "$pane")" || { echo "$pane: reading the screen failed, nothing sent"; free_claim; exit 1; }
   found="$(stop_message "$screen")"
   if [[ "$shown" == empty ]]; then
     # The no-response message carries no time to tell one stop from the next, so its
     # claim only holds while it is handled: once gone, a later stop gets its own retry.
-    [[ "$found" == empty ]] || { echo "$pane: no-response message gone after the wait, nothing sent"; rmdir "$state/$id"; exit 0; }
+    [[ "$found" == empty ]] || { echo "$pane: no-response message gone after the wait, nothing sent"; free_claim; exit 0; }
     text="$empty_text"
   else
     [[ -n "$found" ]] || { echo "$pane: limit message gone after the wait, nothing sent"; exit 0; }
@@ -116,10 +131,7 @@ if [[ "${1:-}" == --wait ]]; then
   if out="$("$herdr" agent prompt "$pane" "$text" --wait --until working --until blocked --timeout 20000 2>&1)"; then
     if [[ "$shown" == empty ]]; then
       echo "$pane: sent the retry for the no-response message"
-      # Renamed by the time it was sent, it frees the claim for the next stop and still
-      # counts toward the hourly cap.
-      # The pid keeps two sends in one second from renaming into the same name.
-      mv "$state/$id" "$state/$key-e$(date -u +%s)-$$" 2>/dev/null
+      spend_claim
     else
       echo "$pane: sent the retry for the reset at $shown UTC"
     fi
@@ -133,12 +145,16 @@ if [[ "${1:-}" == --wait ]]; then
     # event to try again.
     agent_blocked|agent_not_found|server_not_running)
       echo "$pane: the retry was not sent ($code): $out"
-      rmdir "$state/$id"
+      free_claim
       exit 1 ;;
     # Anything else (stalled, timeout, an unknown code or no JSON) may have come after
     # the text was typed: a wrong keep loses one retry, a wrong give-back sends twice.
+    # The no-response claim has no time in its name, so keeping it would stop every later
+    # no-response retry in the pane; it is spent instead, and the next event sends only
+    # if the message is still the live block above an empty prompt.
     *)
       echo "$pane: the retry may have been sent but was not confirmed ($code); check the pane: $out"
+      [[ "$shown" == empty ]] && spend_claim
       exit 1 ;;
   esac
 fi
@@ -193,7 +209,11 @@ find "$state" -maxdepth 1 -name 'sent-*' -mmin +1440 -exec rm -rf {} + 2>/dev/nu
 key="sent-${pane//[^A-Za-z0-9]/_}"
 # The key ends in a sanitized pane id (no "-"), so "$key-*" cannot reach a pane whose
 # id merely extends this one (w9_p1 vs w9_p10).
-count=$(find "$state" -maxdepth 1 -name "$key-*" -mmin -60 2>/dev/null | wc -l)
+# Each message has its own cap, so a run of no-response stops does not use up the
+# rate-limit retries (limit claims end in HHMM, no-response ones in "empty" or "e<time>").
+pat="$key-[0-9]*"
+[[ "$shown" == empty ]] && pat="$key-e*"
+count=$(find "$state" -maxdepth 1 -name "$pat" -mmin -60 2>/dev/null | wc -l)
 # A short reset can make each retry hit the next limit only minutes later; the cap
 # stops that loop instead of letting the pane keep sending for as long as it repeats.
 (( count >= 3 )) && exit 0

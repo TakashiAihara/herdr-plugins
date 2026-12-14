@@ -280,25 +280,48 @@ etext='The model returned no response; continue where you left off. (sent by the
 eone=$'w9:p1\t'"$etext"
 check "a no-response stop is retried after 60 s with its own message" "$(ev w9:p1 done devin)" "$empty_screen" "$(at 07:15:36)" "$eone" "60"
 check "a no-response message folded over two lines still counts" "$(ev w9:p1 idle devin)" "${empty_screen/response. Send/response.$'\n'   Send}" "$(at 07:15:36)" "$eone" "60"
-check "an old no-response message with output below it is left alone" "$(ev w9:p1 done devin)" "$(printf '%s\n' "$empty_screen" | sed '6i\ ✓ Read ./notes.md')" "$(at 07:15:36)" "" ""
+empty_stale="$(screen_with "$(printf '%s\n' '' ' ✓ Read ./notes.md' '')" '' "$empty_body")"
+empty_stale="${empty_stale/Something went wrong/Model returned no response}"
+check "an old no-response message with output below it is left alone" "$(ev w9:p1 done devin)" "$empty_stale" "$(at 07:15:36)" "" ""
+check "a trace ID inside the no-response message still counts" "$(ev w9:p1 done devin)" "${empty_screen/response. Send/response. (trace ID: 6b1a). Send}" "$(at 07:15:36)" "$eone" "60"
 check "a no-response stop with text typed into the prompt is left alone" "$(ev w9:p1 done devin)" "${empty_screen/❭ Ask Devin to build features, fix bugs, or work on your code/❭ please also fix the test}" "$(at 07:15:36)" "" ""
 check "another message under the no-response title is left alone" "$(ev w9:p1 done devin)" "${empty_screen/Send a message to continue./Send a message to retry.}" "$(at 07:15:36)" "" ""
 check "the no-response body under the Something went wrong title is left alone" "$(ev w9:p1 done devin)" "$(screen_with '' '' "$empty_body")" "$(at 07:15:36)" "" ""
 
 reset_state
 for t in 1 2 3 4; do run "$(ev w9:p1 done devin)" "$empty_screen" "$(at 07:15:36)"; done
-if [[ "$(sent)" == "$eone"$'\n'"$eone"$'\n'"$eone" && "$(slept)" == "60,60,60" && -z "$(find "$tmp/state" -name 'sent-w9_p1-empty')" ]]; then pass "each new no-response stop is retried, up to 3 an hour"; else fail "empty repeat" "got [$(sent)] [$(slept)] $(ls "$tmp/state")"; fi
+if [[ "$(sent)" == "$eone"$'\n'"$eone"$'\n'"$eone" && "$(slept)" == "60,60,60" && -z "$(find "$tmp/state" -name 'sent-w9_p1-empty')" ]] && command -p grep -qx 'w9:p1: sent the retry for the no-response message' "$tmp/state/retry.log"; then pass "a no-response message still live after each retry is sent again, at most 3 times an hour"; else fail "empty repeat" "got [$(sent)] [$(slept)] $(ls "$tmp/state")"; fi
+run "$(ev w9:p1 done devin)" "$limited" "$(at 07:15:36)"
+if [[ "$(sent)" == "$eone"$'\n'"$eone"$'\n'"$eone"$'\n'"$one" ]]; then pass "no-response retries do not count toward the rate-limit cap"; else fail "separate caps" "got [$(sent)] $(ls "$tmp/state")"; fi
+reset_state
+now=$(at 09:00:00)
+for t in 1 2 3; do mkdir "$tmp/state/sent-w9_p1-$((now - t))"; done
+run "$(ev w9:p1 done devin)" "$empty_screen" "$now"
+if [[ "$(sent)" == "$eone" ]]; then pass "rate-limit retries do not count toward the no-response cap"; else fail "separate caps 2" "got [$(sent)] $(ls "$tmp/state")"; fi
+
+reset_state
+printf '%s\n' "$limited" > "$tmp/swapped"
+FAKE_SLEEP_SWAP="$tmp/swapped" run "$(ev w9:p1 done devin)" "$empty_screen" "$(at 07:15:36)"
+if [[ -z "$(sent)" ]]; then pass "a no-response wait that finds a rate-limit message sends nothing"; else fail "empty to limit" "got [$(sent)]"; fi
+reset_state
+printf '%s\n' "$empty_screen" > "$tmp/swapped"
+FAKE_SLEEP_SWAP="$tmp/swapped" run "$(ev w9:p1 done devin)" "$limited" "$(at 07:15:36)"
+if [[ -z "$(sent)" ]]; then pass "a rate-limit wait that finds a no-response message sends nothing"; else fail "limit to empty" "got [$(sent)]"; fi
 
 reset_state
 printf '%s\n' "$working" > "$tmp/resumed"
 FAKE_SLEEP_SWAP="$tmp/resumed" run "$(ev w9:p1 done devin)" "$empty_screen" "$(at 07:15:36)"
 run "$(ev w9:p1 done devin)" "$empty_screen" "$(at 07:20:00)"
-if [[ "$(sent)" == "$eone" && "$(slept)" == "60,60" ]]; then pass "a no-response message gone after the wait frees the claim for the next stop"; else fail "empty gone" "got [$(sent)] [$(slept)] $(ls "$tmp/state")"; fi
+if [[ "$(sent)" == "$eone" && "$(slept)" == "60,60" ]] && command -p grep -qx 'w9:p1: no-response message gone after the wait, nothing sent' "$tmp/state/retry.log"; then pass "a no-response message gone after the wait frees the claim for the next stop"; else fail "empty gone" "got [$(sent)] [$(slept)] $(ls "$tmp/state")"; fi
 
 reset_state
 FAKE_SEND_FAIL=timeout run "$(ev w9:p1 done devin)" "$empty_screen" "$(at 07:15:36)"
-run "$(ev w9:p1 done devin)" "$empty_screen" "$(at 07:20:00)"
-if [[ "$(sent)" == "$eone" && "$(slept)" == "60" && -d "$tmp/state/sent-w9_p1-empty" ]]; then pass "an unconfirmed no-response retry keeps the claim"; else fail "empty timeout" "got [$(sent)] [$(slept)] $(ls "$tmp/state")"; fi
+if [[ "$(sent)" == "$eone" && ! -e "$tmp/state/sent-w9_p1-empty" && -n "$(find "$tmp/state" -name 'sent-w9_p1-e[0-9]*')" ]]; then pass "an unconfirmed no-response retry spends its claim"; else fail "empty timeout" "got [$(sent)] $(ls "$tmp/state")"; fi
+run "$(ev w9:p1 done devin)" "${empty_screen/❭ Ask Devin to build features, fix bugs, or work on your code/❭ Rate limit reset; continue}" "$(at 07:20:00)"
+if [[ "$(sent)" == "$eone" ]]; then pass "after an unconfirmed no-response retry, text left in the prompt stops a second one"; else fail "empty timeout typed" "got [$(sent)]"; fi
+reset_state
+FAKE_SEND_FAIL=agent_not_found run "$(ev w9:p1 done devin)" "$empty_screen" "$(at 07:15:36)"
+if [[ -z "$(sent)" && -z "$(find "$tmp/state" -name 'sent-*')" ]]; then pass "a no-response retry refused by herdr gives the claim back"; else fail "empty giveback" "got [$(sent)] $(ls "$tmp/state")"; fi
 
 reset_state
 run "$(ev w9:p1 done devin)" "${empty_screen/ ● ~\/work\/example/ ✱ Did you know}" "$(at 07:15:36)"
