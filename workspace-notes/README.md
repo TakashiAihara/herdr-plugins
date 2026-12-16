@@ -25,8 +25,9 @@ description = "workspace-notes: open or close this workspace's note"
 - When Herdr detects an agent in a pane (`pane.agent_detected`), the workspace's note opens to the right of that pane, at 30% of its width, without taking focus.
 - The toggle closes the note in the focused workspace, and that workspace stays closed: later agents in it do not open the note again. Toggling again opens it (focused) and clears that.
 - So workspaces where you keep a note show it, and workspaces where you never want one stay clean, each on its own.
-- Every change is written to the file at once (on leaving insert mode, after half a second without typing, and on each normal-mode change), so closing the pane in any way loses nothing. vim runs without a swap file, so the next open does not stop at a recovery prompt.
-- At most one note pane per workspace: a second agent in the same workspace does not open another.
+- Every change is written to the file as you type, in insert mode too, so closing the pane in any way loses nothing. A write vim refuses (the file changed on disk, a full disk) shows as an error in the pane instead of being dropped. vim runs without a swap file, so the next open does not stop at a recovery prompt.
+- At most one note pane per workspace: a second agent in the same workspace, or two events at once, do not open another. After a Herdr restart the next agent opens one live note again; a note pane that came back as a plain shell is closed first.
+- The file is created on the first write, so workspaces where you never write anything leave no file. The directory and files are readable by your user only.
 
 ## Where the note is
 
@@ -34,7 +35,7 @@ description = "workspace-notes: open or close this workspace's note"
 ${XDG_DATA_HOME:-~/.local/share}/herdr/workspace-notes/<workspace id>.md
 ```
 
-A plain markdown file named after the Herdr workspace id (`HERDR_WORKSPACE_ID`), so names with any characters (Japanese, spaces) never collide. `XDG_DATA_HOME` is the one the Herdr server runs with.
+A plain markdown file named after the Herdr workspace id (`HERDR_WORKSPACE_ID`), not the workspace name, so two workspaces whose names are both Japanese or contain spaces still get separate notes. `XDG_DATA_HOME` is the one the Herdr server runs with; if you set it, set it the same way for the shells your agents run in, or read the path with the server's value.
 
 Nothing passes the note to the agent. An agent that wants to read it, for example to compare the result with your goal at the end of the session, can read it from its own pane:
 
@@ -50,7 +51,10 @@ It is hidden only in the sense that nothing injects it; any process of your user
 - Only the toggle remembers "closed". Quitting vim with `:q` or closing the pane another way closes it until the next agent is detected in that workspace.
 - Panes without an agent (a plain shell) do not open a note on their own; use the toggle.
 - The 30% is of the pane the note opens next to, not of the whole tab.
-- Two agents detected in the same workspace at the same moment can each open a note pane.
+- One note per workspace, not per tab: an agent in a second tab of the same workspace gets no note of its own, and the toggle there closes the note shown in the first tab.
+- Closing the agent pane leaves the note pane alone, at full width.
+- vim starts in the plugin's directory, so relative paths in `:e` resolve there.
+- Requires `vim` on the Herdr server's `PATH`; without it nothing opens and the reason is in `herdr plugin log list --plugin takashiaihara.workspace-notes`.
 
 ## Tests
 
@@ -58,4 +62,4 @@ It is hidden only in the sense that nothing injects it; any process of your user
 bash workspace-notes/tests/notes_test.sh
 ```
 
-Runs `notes.sh` and `edit.sh` against a fake `herdr` and a fake `vim`, without Herdr. The autosave in `notes.vim` is not covered by the tests.
+Runs `notes.sh` and `edit.sh` against a fake `herdr` and a fake `vim`, without Herdr, and `notes.vim` in a real `vim` under `script` (a pty): text typed in insert mode must be on disk when vim is quit without saving. That last check is skipped when `vim` or `script` is missing.

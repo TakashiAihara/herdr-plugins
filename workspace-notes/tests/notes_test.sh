@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs notes.sh against a fake herdr that records every call and answers pane get /
-# plugin pane open / close from files the cases set up, and edit.sh against a fake vim.
+# plugin pane open / close / resize from files each case sets up, edit.sh against a fake
+# vim, and notes.vim in a real vim under a pty when vim and script are there.
 set -u
 unset HERDR_PANE_ID HERDR_WORKSPACE_ID HERDR_PLUGIN_EVENT_JSON TMUX TMUX_PANE
 export EDITOR=false VISUAL=false
@@ -14,10 +15,15 @@ cat > "$tmp/bin/herdr" <<'FAKE'
 #!/usr/bin/env bash
 printf '%s\t' "$@" >> "$FAKE_CALLS"; echo >> "$FAKE_CALLS"
 case "$1 $2" in
-  "pane get") cat "$FAKE_DIR/get.$3" 2>/dev/null || { echo '{"error":{"code":"pane_not_found"}}'; exit 1; } ;;
+  "pane get") cat "$FAKE_DIR/get.$3" 2>/dev/null && exit 0
+    [ -e "$FAKE_DIR/get.fail" ] && { echo '{"error":{"code":"server_not_running"}}'; exit 1; }
+    echo '{"error":{"code":"pane_not_found","message":"pane not found"}}'; exit 1 ;;
+  "pane close") [ -e "$FAKE_DIR/paneclose.fail" ] && { echo '{"error":{"code":"x"}}'; exit 1; }; echo '{"result":{}}' ;;
+  "pane resize") [ -e "$FAKE_DIR/resize.fail" ] && { echo '{"error":{"code":"x"}}'; exit 1; }; echo '{"result":{}}' ;;
   "plugin pane")
     case "$3" in
       open) [ -e "$FAKE_DIR/open.fail" ] && { echo '{"error":{"code":"x"}}'; exit 1; }
+        [ -e "$FAKE_DIR/open.garbled" ] && { echo 'ok'; exit 0; }
         echo '{"result":{"plugin_pane":{"entrypoint":"edit","pane":{"label":"Notes","pane_id":"w7:p9","tab_id":"w7:t1","terminal_id":"term_new","workspace_id":"w7"},"plugin_id":"takashiaihara.workspace-notes"},"type":"plugin_pane_opened"}}' ;;
       close) [ -e "$FAKE_DIR/close.fail" ] && { echo '{"error":{"code":"plugin_pane_not_found"}}'; exit 1; }
         echo '{"result":{"type":"plugin_pane_closed"}}' ;;
@@ -26,12 +32,18 @@ esac
 exit 0
 FAKE
 chmod +x "$tmp/bin/herdr"
+# A vim that is only found: opening is checked against PATH before the pane opens.
+printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/vim"; chmod +x "$tmp/bin/vim"
 
 fail=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 ev() { printf '{"event":"pane_agent_detected","data":{"type":"pane_agent_detected","pane_id":"%s","workspace_id":"%s","agent":"claude"}}' "$1" "$2"; }
+# called <args...>: herdr was called with exactly these arguments.
+called() { command -p grep -qxF -- "$(printf '%s\t' "$@")" "$tmp/calls"; }
+calls_like() { command -p grep -qF -- "$(printf '%s\t' "$@")" "$tmp/calls"; }
+pane_get() { printf '{"id":"cli:pane:get","result":{"pane":{"label":"%s","pane_id":"w7:p9","tab_id":"w7:t1","terminal_id":"%s","workspace_id":"%s"},"type":"pane_info"}}\n' "$1" "$2" "${3:-w7}" > "$tmp/fake/get.w7:p9"; }
 
-# run <mode> [VAR=value...]: fresh calls log; state, data and fake replies persist per case.
+# run <mode> [VAR=value...]: fresh calls log; state, data and fake replies persist until reset.
 run() {
   local mode="$1"; shift
   : > "$tmp/calls"
@@ -39,89 +51,162 @@ run() {
     HERDR_PLUGIN_STATE_DIR="$tmp/state" XDG_DATA_HOME="$tmp/data" "$@" bash "$script" "$mode" > "$tmp/out" 2>&1
 }
 reset() { rm -rf "$tmp/state" "$tmp/data" "$tmp/fake"; mkdir -p "$tmp/fake"; }
-called() { command -p grep -qF -- "$1" "$tmp/calls"; }
+said() { command -p grep -qF -- "$1" "$tmp/out"; }
 note="$tmp/data/herdr/workspace-notes/w7.md"
+open_args() { echo plugin pane open --plugin takashiaihara.workspace-notes --entrypoint edit --placement split --direction right --target-pane "$1" "$2" --env "WORKSPACE_NOTE=$note"; }
+record_open() { mkdir -p "$tmp/state"; echo "w7:p9 term_new" > "$tmp/state/w7.pane"; pane_get Notes term_new; }
 
 # 1. An agent shows up: the note opens to the right of that pane without taking focus.
 reset
 run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p2 w7)" HERDR_PANE_ID=w9:p9 HERDR_WORKSPACE_ID=w9; rc=$?
 check "open: exits 0" '[ $rc = 0 ]'
-check "open: opens the edit pane next to the event's pane, not the focused one" \
-  'called "$(printf "plugin\tpane\topen\t--plugin\ttakashiaihara.workspace-notes\t--entrypoint\tedit\t--placement\tsplit\t--direction\tright\t--target-pane\tw7:p2\t--no-focus\t--env\tWORKSPACE_NOTE=$note\t")"'
-check "open: narrows the note to 30%" 'called "$(printf "pane\tresize\t--pane\tw7:p2\t--direction\tright\t--amount\t0.2\t")"'
-check "open: creates an empty note named after the workspace id" '[ -f "$note" ] && [ ! -s "$note" ]'
+check "open: opens the edit pane next to the event's pane, not the focused one" 'called $(open_args w7:p2 --no-focus)'
+check "open: narrows the note to 30%" 'called pane resize --pane w7:p2 --direction right --amount 0.2'
 check "open: records the pane and its terminal" '[ "$(cat "$tmp/state/w7.pane")" = "w7:p9 term_new" ]'
+check "open: leaves no file until vim writes one" '[ ! -e "$note" ]'
+check "open: the note directory is private" '[ "$(ls -ld "$tmp/data/herdr/workspace-notes" | cut -c1-10)" = drwx------ ]'
+check "open: releases the lock" '[ ! -e "$tmp/state/w7.lock" ]'
 
-# 2. An existing note is kept as it is.
-printf 'goal: ship\n' > "$note"; rm -f "$tmp/state/w7.pane"
-run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p2 w7)"
-check "open: keeps what the note already says" '[ "$(cat "$note")" = "goal: ship" ]'
+# 2. Another agent in the same workspace while the note is open: nothing new.
+reset; record_open
+run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p5 w7)"; rc=$?
+check "open while open: exits 0, looks the pane up, opens and closes nothing" \
+  '[ $rc = 0 ] && called pane get w7:p9 && [ "$(wc -l < "$tmp/calls")" -eq 1 ]'
 
-# 3. Another agent in the same workspace while the note is open: nothing new.
-echo '{"result":{"pane":{"pane_id":"w7:p9","terminal_id":"term_new","workspace_id":"w7"}}}' > "$tmp/fake/get.w7:p9"
-run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p5 w7)"
-check "open while open: no second pane" '! called "$(printf "pane\topen")"'
+# 3. The recorded pane id now names some other pane: the note opens again, that pane is left alone.
+reset; mkdir -p "$tmp/state"; echo "w7:p9 term_new" > "$tmp/state/w7.pane"; pane_get "" term_other
+run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p5 w7)"; rc=$?
+check "open with a reused pane id: opens next to the new agent, closes nothing" \
+  '[ $rc = 0 ] && called $(open_args w7:p5 --no-focus) && ! calls_like pane close && ! calls_like plugin pane close'
 
-# 4. The recorded pane id now names another terminal: the note is not open any more.
-echo '{"result":{"pane":{"pane_id":"w7:p9","terminal_id":"term_other","workspace_id":"w7"}}}' > "$tmp/fake/get.w7:p9"
-run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p5 w7)"
-check "open with a reused pane id: opens the note again" 'called "$(printf "pane\topen")"'
-
-# 5. Toggle while open: the pane closes and the workspace remembers it.
-echo '{"result":{"pane":{"pane_id":"w7:p9","terminal_id":"term_new","workspace_id":"w7"}}}' > "$tmp/fake/get.w7:p9"
+# 4. After a Herdr restart the note pane is back as a plain shell (same id and label, new terminal).
+reset; mkdir -p "$tmp/state"; echo "w7:p9 term_old" > "$tmp/state/w7.pane"; pane_get Notes term_restored
+run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p2 w7)"; rc=$?
+check "open after restart: closes the restored shell, then opens a live note" \
+  '[ $rc = 0 ] && called pane close w7:p9 && called $(open_args w7:p2 --no-focus) && [ "$(cat "$tmp/state/w7.pane")" = "w7:p9 term_new" ]'
+check "open after restart: closes before it opens" '[ "$(command -p grep -n "pane	close" "$tmp/calls" | cut -d: -f1)" -lt "$(command -p grep -n "pane	open" "$tmp/calls" | cut -d: -f1)" ]'
+reset; mkdir -p "$tmp/state"; echo "w7:p9 term_old" > "$tmp/state/w7.pane"; pane_get Notes term_restored w8
+run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p2 w7)"; rc=$?
+check "a Notes pane of another workspace under the old id is left alone" '[ $rc = 0 ] && ! called pane close w7:p9 && called $(open_args w7:p2 --no-focus)'
+reset; mkdir -p "$tmp/state"; echo "w7:p9 term_old" > "$tmp/state/w7.pane"; pane_get Notes term_restored
 run toggle HERDR_PANE_ID=w7:p2 HERDR_WORKSPACE_ID=w7; rc=$?
-check "toggle close: exits 0" '[ $rc = 0 ]'
-check "toggle close: closes the note pane" 'called "$(printf "plugin\tpane\tclose\tw7:p9\t")"'
-check "toggle close: marks the workspace closed" '[ -e "$tmp/state/w7.closed" ] && [ ! -e "$tmp/state/w7.pane" ]'
-check "toggle close: keeps the note" '[ "$(cat "$note")" = "goal: ship" ]'
+check "toggle after restart: closes the restored shell and keeps the workspace closed" \
+  '[ $rc = 0 ] && called pane close w7:p9 && ! calls_like plugin pane open && [ -e "$tmp/state/w7.closed" ] && [ ! -e "$tmp/state/w7.pane" ]'
+reset; mkdir -p "$tmp/state"; echo "w7:p9 term_old" > "$tmp/state/w7.pane"; pane_get Notes term_restored; : > "$tmp/fake/paneclose.fail"
+run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p2 w7)"; rc=$?
+check "restored shell that will not close: exits 1, opens nothing" '[ $rc = 1 ] && said "could not close the restored note pane w7:p9" && ! calls_like plugin pane open'
 
-# 6. A later agent in a closed workspace leaves it closed.
+# 5. The recorded pane is gone (vim quit with :q): the next agent opens the note again.
+reset; mkdir -p "$tmp/state"; echo "w7:p9 term_new" > "$tmp/state/w7.pane"
+run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p2 w7)"; rc=$?
+check "open after the note pane was closed outside the toggle: opens it again" '[ $rc = 0 ] && called pane get w7:p9 && called $(open_args w7:p2 --no-focus)'
+
+# Herdr could not be asked about the recorded pane: nothing is opened on a guess.
+reset; mkdir -p "$tmp/state"; echo "w7:p9 term_new" > "$tmp/state/w7.pane"; : > "$tmp/fake/get.fail"
+run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p2 w7)"; rc=$?
+check "pane get failing for another reason: exits 1, opens nothing" '[ $rc = 1 ] && said "could not look up the note pane w7:p9" && ! calls_like plugin pane open'
+
+# 6. Toggle while open: the pane closes and the workspace remembers it; a later agent leaves it closed.
+reset; record_open; mkdir -p "${note%/*}"; printf 'goal: ship\n' > "$note"
+run toggle HERDR_PANE_ID=w7:p2 HERDR_WORKSPACE_ID=w7; rc=$?
+check "toggle close: closes the note pane" '[ $rc = 0 ] && called plugin pane close w7:p9 && ! calls_like plugin pane open'
+check "toggle close: marks the workspace closed and drops the record" '[ -e "$tmp/state/w7.closed" ] && [ ! -e "$tmp/state/w7.pane" ]'
+check "toggle close: keeps the note" '[ "$(cat "$note")" = "goal: ship" ]'
 rm -f "$tmp/fake/get.w7:p9"
 run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p2 w7)"; rc=$?
-check "open after toggle close: stays closed" '[ $rc = 0 ] && ! called "$(printf "pane\topen")"'
+check "open after toggle close: stays closed" '[ $rc = 0 ] && [ ! -s "$tmp/calls" ]'
 
 # 7. Toggle in a closed workspace opens the note focused and forgets the mark.
 run toggle HERDR_PANE_ID=w7:p2 HERDR_WORKSPACE_ID=w7; rc=$?
-check "toggle open: opens focused next to the focused pane" \
-  '[ $rc = 0 ] && called "$(printf -- "--target-pane\tw7:p2\t--focus\t")"'
+check "toggle open: opens focused next to the focused pane" '[ $rc = 0 ] && called $(open_args w7:p2 --focus)'
 check "toggle open: clears the closed mark" '[ ! -e "$tmp/state/w7.closed" ] && [ -e "$tmp/state/w7.pane" ]'
+check "toggle open: the note is as it was" '[ "$(cat "$note")" = "goal: ship" ]'
 
-# 8. A failed close keeps the state as it was.
-echo '{"result":{"pane":{"pane_id":"w7:p9","terminal_id":"term_new","workspace_id":"w7"}}}' > "$tmp/fake/get.w7:p9"
-: > "$tmp/fake/close.fail"
+# 8. Failures on the way.
+reset; record_open; : > "$tmp/fake/close.fail"
 run toggle HERDR_PANE_ID=w7:p2 HERDR_WORKSPACE_ID=w7; rc=$?
-check "failed close: exits non-zero and keeps the pane record" '[ $rc != 0 ] && [ -e "$tmp/state/w7.pane" ] && [ ! -e "$tmp/state/w7.closed" ]'
-
-# 9. A failed open records nothing.
+check "failed close: exits 1 and keeps the state" \
+  '[ $rc = 1 ] && called plugin pane close w7:p9 && said "could not close w7:p9" && [ -e "$tmp/state/w7.pane" ] && [ ! -e "$tmp/state/w7.closed" ]'
 reset; : > "$tmp/fake/open.fail"
 run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p2 w7)"; rc=$?
-check "failed open: says it could not open, no pane record, no resize" \
-  '[ $rc = 1 ] && command -p grep -q "could not open the note next to w7:p2" "$tmp/out" && [ ! -e "$tmp/state/w7.pane" ] && ! called "$(printf "pane\tresize")"'
+check "failed open: exits 1, no record, no resize" \
+  '[ $rc = 1 ] && said "could not open the note next to w7:p2" && [ ! -e "$tmp/state/w7.pane" ] && ! calls_like pane resize'
+reset; : > "$tmp/fake/open.garbled"
+run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p2 w7)"; rc=$?
+check "unreadable open reply: exits 1, no record" '[ $rc = 1 ] && said "unexpected reply from plugin pane open" && [ ! -e "$tmp/state/w7.pane" ]'
+reset; : > "$tmp/fake/resize.fail"
+run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p2 w7)"; rc=$?
+check "failed resize: exits 1 but keeps the opened note recorded" \
+  '[ $rc = 1 ] && said "could not narrow it" && [ "$(cat "$tmp/state/w7.pane")" = "w7:p9 term_new" ]'
 
-# 10. Inputs that are not what Herdr sends.
+# 9. One run per workspace at a time.
+reset; mkdir -p "$tmp/state/w7.lock"
+run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p2 w7)"; rc=$?
+check "lock held: exits 0 and calls nothing" '[ $rc = 0 ] && [ ! -s "$tmp/calls" ] && [ -d "$tmp/state/w7.lock" ]'
+touch -t 202001010000 "$tmp/state/w7.lock"
+run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p2 w7)"; rc=$?
+check "lock left by a killed run: taken over" '[ $rc = 0 ] && called $(open_args w7:p2 --no-focus) && [ ! -e "$tmp/state/w7.lock" ]'
+
+# 10. No vim: nothing is opened (the pane would only flash and close).
+reset; mkdir "$tmp/novim"
+for t in bash env mkdir find rmdir rm cat; do ln -s "$(command -v "$t")" "$tmp/novim/$t"; done
+: > "$tmp/calls"
+env PATH="$tmp/novim" HERDR_BIN_PATH="$tmp/bin/herdr" FAKE_CALLS="$tmp/calls" FAKE_DIR="$tmp/fake" HERDR_PLUGIN_STATE_DIR="$tmp/state" \
+  XDG_DATA_HOME="$tmp/data" HERDR_PLUGIN_EVENT_JSON="$(ev w7:p2 w7)" "$tmp/novim/bash" "$script" open > "$tmp/out" 2>&1; rc=$?
+check "no vim: exits 1 and opens nothing" '[ $rc = 1 ] && said "vim is not on PATH" && ! calls_like plugin pane open'
+
+# 11. Inputs that are not what Herdr sends.
 reset
 run open HERDR_PLUGIN_EVENT_JSON='{"event":"pane_created","data":{"type":"pane_created","pane_id":"w7:p2","workspace_id":"w7"}}'; rc=$?
 check "other event: exits 0 and calls nothing" '[ $rc = 0 ] && [ ! -s "$tmp/calls" ]'
+run open HERDR_PLUGIN_EVENT_JSON='{"event":"pane_agent_detected","data":{"type":"pane_agent_detected","workspace_id":"w7","pane_id":"w7:p2"}}'; rc=$?
+check "agent_detected in an unknown shape: exits 1 and says so" '[ $rc = 1 ] && said "in a shape this plugin does not know" && [ ! -s "$tmp/calls" ]'
 run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p2 '../w7')"; rc=$?
-check "workspace id with a path in it: refused, no file" '[ $rc = 1 ] && [ ! -s "$tmp/calls" ] && [ ! -e "$tmp/data" ]'
+check "workspace id with a path in it: refused, no file" '[ $rc = 1 ] && said "no usable workspace" && [ ! -s "$tmp/calls" ] && [ ! -e "$tmp/data" ]'
+run open HERDR_PLUGIN_EVENT_JSON="$(ev 'w7:p2 x' w7)"; rc=$?
+check "pane id with a space in it: refused" '[ $rc = 1 ] && said "no usable workspace" && [ ! -s "$tmp/calls" ]'
+run open HERDR_PLUGIN_EVENT_JSON="$(ev W_7-a:p_2 W_7-a)"; rc=$?
+check "ids with upper case, _ and - pass" '[ $rc = 0 ] && calls_like plugin pane open'
 run toggle HERDR_PANE_ID=w7:p2; rc=$?
-check "toggle without a workspace: refused" '[ $rc = 1 ] && command -p grep -q "no usable workspace" "$tmp/out"'
-run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p2 w7)" HERDR_PLUGIN_STATE_DIR=; rc=$?
-check "no state dir: refused" '[ $rc = 1 ] && [ ! -s "$tmp/calls" ] && command -p grep -q "no usable workspace" "$tmp/out"'
+check "toggle without a workspace: refused" '[ $rc = 1 ] && said "no usable workspace" && [ ! -s "$tmp/calls" ]'
 run toggle HERDR_WORKSPACE_ID=w7; rc=$?
-check "toggle without a pane: refused" '[ $rc = 1 ] && [ ! -s "$tmp/calls" ] && command -p grep -q "no usable workspace" "$tmp/out"'
+check "toggle without a pane: refused" '[ $rc = 1 ] && said "no usable workspace" && [ ! -s "$tmp/calls" ]'
+run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p2 w7)" HERDR_PLUGIN_STATE_DIR=; rc=$?
+check "no state dir: refused" '[ $rc = 1 ] && said "no usable workspace" && [ ! -s "$tmp/calls" ]'
 run bogus; rc=$?
-check "unknown mode: usage error" '[ $rc = 2 ]'
+check "unknown mode: usage error" '[ $rc = 2 ] && said "usage: notes.sh open|toggle" && [ ! -s "$tmp/calls" ]'
 
-# 11. edit.sh starts vim on the note with the autosave script and no swap file.
+# 12. edit.sh starts vim on the note with the autosave script and no swap file.
 cat > "$tmp/bin/vim" <<'FAKE'
 #!/usr/bin/env bash
 printf '%s\t' "$@" > "$FAKE_CALLS"
 FAKE
-chmod +x "$tmp/bin/vim"
-env PATH="$tmp/bin:$PATH" FAKE_CALLS="$tmp/calls" HERDR_PLUGIN_ROOT="$here/.." WORKSPACE_NOTE="$tmp/n.md" bash "$here/../edit.sh"
-check "edit: vim -n -S notes.vim -- <note>" '[ "$(cat "$tmp/calls")" = "$(printf -- "-n\t-S\t%s\t--\t%s\t" "$here/../notes.vim" "$tmp/n.md")" ]'
-env PATH="$tmp/bin:$PATH" FAKE_CALLS="$tmp/calls" HERDR_PLUGIN_ROOT="$here/.." bash "$here/../edit.sh" 2>/dev/null; rc=$?
-check "edit: refuses to start without a note" '[ $rc != 0 ]'
+env PATH="$tmp/bin:$PATH" FAKE_CALLS="$tmp/calls" HERDR_PLUGIN_ROOT="$here/.." WORKSPACE_NOTE="$tmp/n.md" bash "$here/../edit.sh"; rc=$?
+check "edit: vim -n -S notes.vim -- <note>" '[ $rc = 0 ] && [ "$(cat "$tmp/calls")" = "$(printf -- "-n\t-S\t%s\t--\t%s\t" "$here/../notes.vim" "$tmp/n.md")" ]'
+: > "$tmp/calls"
+env PATH="$tmp/bin:$PATH" FAKE_CALLS="$tmp/calls" HERDR_PLUGIN_ROOT="$here/.." bash "$here/../edit.sh" > "$tmp/out" 2>&1; rc=$?
+check "edit: refuses to start without a note" '[ $rc != 0 ] && said WORKSPACE_NOTE && [ ! -s "$tmp/calls" ]'
+
+# 13. notes.vim writes what is typed while still in insert mode, before vim is killed.
+# A timer quits vim with :qa! 300 ms after the keys, so only the autosave can have written.
+real_vim="$(PATH="${PATH#"$tmp/bin:"}" command -v vim)"
+if [ -n "$real_vim" ] && command -v script >/dev/null; then
+  typed() { # typed <vim script> <file>
+    local cmd
+    cmd="$real_vim -n -u NONE -S '$1' -c 'call timer_start(300, {-> execute(\"qa!\")})' -c 'call feedkeys(\"igoal\", \"t\")' -- '$2'"
+    if script --version >/dev/null 2>&1; then
+      timeout 20 script -qec "$cmd" /dev/null > /dev/null 2>&1 < /dev/null
+    else
+      timeout 20 script -q /dev/null sh -c "$cmd" > /dev/null 2>&1 < /dev/null
+    fi
+  }
+  typed "$here/../notes.vim" "$tmp/typed.md"
+  : > "$tmp/empty.vim"
+  typed "$tmp/empty.vim" "$tmp/control.md"
+  check "autosave: insert-mode typing is on disk when vim is killed" '[ "$(cat "$tmp/typed.md" 2>/dev/null)" = goal ]'
+  check "autosave control: without notes.vim nothing is written" '[ ! -s "$tmp/control.md" ]'
+else
+  echo "skip autosave: no vim or script"
+fi
 
 exit $fail

@@ -4,6 +4,7 @@
 # opens the note unless the toggle closed it in that workspace; "toggle" closes an open
 # note and remembers that, or opens it again.
 set -u
+umask 077
 
 herdr="${HERDR_BIN_PATH:-herdr}"
 state="${HERDR_PLUGIN_STATE_DIR:-}"
@@ -11,11 +12,16 @@ dir="${XDG_DATA_HOME:-$HOME/.local/share}/herdr/workspace-notes"
 mode="${1:-}"
 ws="${HERDR_WORKSPACE_ID:-}"
 pane="${HERDR_PANE_ID:-}"
+json="${HERDR_PLUGIN_EVENT_JSON:-}"
 
 case "$mode" in
   open)
     re='"data":\{"type":"pane_agent_detected","pane_id":"([^"]+)","workspace_id":"([^"]+)"'
-    [[ "${HERDR_PLUGIN_EVENT_JSON:-}" =~ $re ]] || exit 0
+    if [[ ! "$json" =~ $re ]]; then
+      [[ "$json" == *'"type":"pane_agent_detected"'* ]] || exit 0
+      echo "workspace-notes: pane_agent_detected in a shape this plugin does not know: $json" >&2
+      exit 1
+    fi
     pane="${BASH_REMATCH[1]}"
     ws="${BASH_REMATCH[2]}"
     ;;
@@ -23,41 +29,75 @@ case "$mode" in
   *) echo "usage: notes.sh open|toggle" >&2; exit 2 ;;
 esac
 
-# The workspace id becomes a file name, so only the characters Herdr uses in it pass.
-if [[ -z "$state" || -z "$pane" || ! "$ws" =~ ^[A-Za-z0-9_-]+$ ]]; then
+# The workspace id becomes a file name, so only the characters Herdr uses in ids pass.
+if [[ -z "$state" || ! "$pane" =~ ^[A-Za-z0-9_:-]+$ || ! "$ws" =~ ^[A-Za-z0-9_-]+$ ]]; then
   echo "workspace-notes: Herdr gave no usable workspace or pane (workspace '$ws', pane '$pane', state dir '$state')" >&2
   exit 1
 fi
 mkdir -p "$state" "$dir" || exit 1
 
-# Prints the note pane this plugin opened for the workspace while it is still that pane:
-# the terminal id is checked too, because a pane id alone could later name another pane.
-open_pane() {
-  local id term
+# One run per workspace at a time: two agents detected together, or a toggle during an
+# open, would otherwise each open a pane and record only one. Another run holding the
+# lock does the work; a lock older than a minute was left by a run that was killed.
+lock="$state/$ws.lock"
+if ! mkdir "$lock" 2>/dev/null; then
+  [[ -n "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]] || exit 0
+  rmdir "$lock" 2>/dev/null
+  mkdir "$lock" 2>/dev/null || exit 0
+fi
+trap 'rmdir "$lock" 2>/dev/null' EXIT
+
+# Returns 0 when the recorded note pane is still that pane (the terminal id is checked
+# too, because a pane id alone could later name another pane), 3 when Herdr restored it
+# after a restart as a plain shell (same id and label, new terminal), 2 when Herdr could
+# not be asked, and 1 otherwise. Sets recorded to the recorded pane id.
+recorded=""
+check_pane() {
+  local id term out
   [[ -f "$state/$ws.pane" ]] || return 1
   read -r id term < "$state/$ws.pane" || return 1
-  [[ "$("$herdr" pane get "$id" 2>/dev/null)" == *"\"terminal_id\":\"$term\""* ]] || return 1
-  echo "$id"
+  if ! out="$("$herdr" pane get "$id" 2>&1)"; then
+    [[ "$out" == *'"code":"pane_not_found"'* ]] && return 1
+    echo "workspace-notes: could not look up the note pane $id: $out" >&2
+    return 2
+  fi
+  recorded="$id"
+  [[ "$out" == *"\"terminal_id\":\"$term\""* ]] && return 0
+  [[ "$out" == *'"label":"Notes"'* && "$out" == *"\"workspace_id\":\"$ws\""* ]] && return 3
+  return 1
 }
 
-if p="$(open_pane)"; then
-  [[ "$mode" == toggle ]] || exit 0
-  out="$("$herdr" plugin pane close "$p" 2>&1)" || { echo "workspace-notes: could not close $p: $out" >&2; exit 1; }
-  rm -f "$state/$ws.pane"
-  : > "$state/$ws.closed" || exit 1
-  exit 0
-fi
+check_pane
+case $? in
+  0)
+    [[ "$mode" == toggle ]] || exit 0
+    out="$("$herdr" plugin pane close "$recorded" 2>&1)" || { echo "workspace-notes: could not close $recorded: $out" >&2; exit 1; }
+    rm -f "$state/$ws.pane"
+    : > "$state/$ws.closed" || exit 1
+    exit 0
+    ;;
+  2) exit 1 ;;
+  3)
+    out="$("$herdr" pane close "$recorded" 2>&1)" || { echo "workspace-notes: could not close the restored note pane $recorded: $out" >&2; exit 1; }
+    rm -f "$state/$ws.pane"
+    # What the user saw was an open note, so the toggle closes it and stops there.
+    if [[ "$mode" == toggle ]]; then
+      : > "$state/$ws.closed" || exit 1
+      exit 0
+    fi
+    ;;
+esac
 
 focus=--focus
 if [[ "$mode" == open ]]; then
   [[ -e "$state/$ws.closed" ]] && exit 0
   focus=--no-focus
 fi
+command -v vim >/dev/null || { echo "workspace-notes: vim is not on PATH" >&2; exit 1; }
 
-# shortcut: two agents detected in one workspace at the same moment can each open a
-# note pane; add a lock if that shows up.
+# The file is not created here: vim creates it on the first write, so a workspace where
+# nothing was written leaves no file behind.
 note="$dir/$ws.md"
-[[ -e "$note" ]] || : > "$note" || exit 1
 out="$("$herdr" plugin pane open --plugin takashiaihara.workspace-notes --entrypoint edit \
   --placement split --direction right --target-pane "$pane" "$focus" --env "WORKSPACE_NOTE=$note" 2>&1)" ||
   { echo "workspace-notes: could not open the note next to $pane: $out" >&2; exit 1; }
@@ -68,6 +108,6 @@ rm -f "$state/$ws.closed"
 
 # The split starts at half and half; moving the divider 0.2 to the right leaves the
 # note 30% of the pane it was opened from.
-"$herdr" pane resize --pane "$pane" --direction right --amount 0.2 >/dev/null 2>&1 ||
-  echo "workspace-notes: opened the note but could not narrow it" >&2
+out="$("$herdr" pane resize --pane "$pane" --direction right --amount 0.2 2>&1)" ||
+  { echo "workspace-notes: opened the note but could not narrow it: $out" >&2; exit 1; }
 exit 0
