@@ -17,6 +17,7 @@ They come from running many Claude Code sessions side by side in Herdr: each plu
 | [session-resume](session-resume/) | A popup that searches your Claude Code sessions (titles, prompts, replies, tool calls), including ones that have stopped, and resumes one in a new workspace or jumps to the pane it already runs in (prebuilt binary, no runtime dependencies) | 0.9.5+ | Linux, macOS |
 | [devin-rate-limit-retry](devin-rate-limit-retry/) | Resumes a Devin CLI session that stopped on the free-model rate limit (waits until the reset time it shows) or on a model that returned no response, and sends one message so it retries | 0.9.5+ | Linux, macOS |
 | [agent-search](agent-search/) | A popup that jumps to an agent, searching every pane field and token, and sorting, grouping, prioritizing and reordering the list (prebuilt binary, no runtime dependencies) | 0.9.5+ | Linux, macOS |
+| [workspace-notes](workspace-notes/) | One plain markdown note per workspace, edited in vim to the right of the agent: opens on its own when an agent starts, stays closed where you closed it, and an agent can read it by its workspace id | 0.9.5+ | Linux, macOS |
 
 Each plugin's README covers what it matches, when it acts, and where it deliberately leaves things to you.
 

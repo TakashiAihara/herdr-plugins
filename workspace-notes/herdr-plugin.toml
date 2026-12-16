@@ -1,0 +1,22 @@
+id = "takashiaihara.workspace-notes"
+name = "Workspace notes"
+version = "0.1.0"
+min_herdr_version = "0.9.5"
+description = "One plain markdown note per workspace, edited in vim to the right of the agent. Opens on its own when an agent starts, stays closed in workspaces where you closed it, and toggles with one key"
+platforms = ["linux", "macos"]
+
+[[events]]
+on = "pane.agent_detected"
+command = ["bash", "notes.sh", "open"]
+
+[[actions]]
+id = "toggle"
+title = "Toggle workspace note"
+description = "Close this workspace's note and keep it closed, or open it again"
+command = ["bash", "notes.sh", "toggle"]
+
+[[panes]]
+id = "edit"
+title = "Notes"
+placement = "split"
+command = ["bash", "edit.sh"]
