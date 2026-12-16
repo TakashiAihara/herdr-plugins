@@ -95,6 +95,10 @@ reset; mkdir -p "$tmp/state"; echo "w7:p9 term_old" > "$tmp/state/w7.pane"; pane
 run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p9 w7)"; rc=$?
 check "an agent started in the restored note shell: that pane is not closed" '[ $rc = 0 ] && ! called pane close w7:p9 && called $(open_args w7:p9 --no-focus)'
 reset; mkdir -p "$tmp/state"; echo "w7:p9 term_old" > "$tmp/state/w7.pane"; pane_get Notes term_restored
+run toggle HERDR_PANE_ID=w7:p9 HERDR_WORKSPACE_ID=w7; rc=$?
+check "toggle pressed inside the restored shell: closes it, opens nothing" \
+  '[ $rc = 0 ] && called pane close w7:p9 && ! calls_like plugin pane open && [ -e "$tmp/state/w7.closed" ]'
+reset; mkdir -p "$tmp/state"; echo "w7:p9 term_old" > "$tmp/state/w7.pane"; pane_get Notes term_restored
 run toggle HERDR_PANE_ID=w7:p2 HERDR_WORKSPACE_ID=w7; rc=$?
 check "toggle after restart: closes the restored shell and keeps the workspace closed" \
   '[ $rc = 0 ] && called pane close w7:p9 && ! calls_like plugin pane open && [ -e "$tmp/state/w7.closed" ] && [ ! -e "$tmp/state/w7.pane" ]'
@@ -188,7 +192,7 @@ cat > "$tmp/bin/vim" <<'FAKE'
 printf '%s\t' "$@" > "$FAKE_CALLS"
 umask > "$FAKE_CALLS.umask"
 FAKE
-env PATH="$tmp/bin:$PATH" FAKE_CALLS="$tmp/calls" HERDR_PLUGIN_ROOT="$here/.." WORKSPACE_NOTE="$tmp/n.md" bash "$here/../edit.sh"; rc=$?
+(umask 022; env PATH="$tmp/bin:$PATH" FAKE_CALLS="$tmp/calls" HERDR_PLUGIN_ROOT="$here/.." WORKSPACE_NOTE="$tmp/n.md" bash "$here/../edit.sh"); rc=$?
 check "edit: vim -n -S notes.vim -- <note>" '[ $rc = 0 ] && [ "$(cat "$tmp/calls")" = "$(printf -- "-n\t-S\t%s\t--\t%s\t" "$here/../notes.vim" "$tmp/n.md")" ]'
 check "edit: vim creates the note readable by the user only (umask 077)" '[ "$(cat "$tmp/calls.umask")" = 0077 ]'
 : > "$tmp/calls"
@@ -226,6 +230,26 @@ if [ -n "$real_vim" ] && command -v script >/dev/null && command -v timeout >/de
     cmd="$real_vim -n -u NONE -S '$here/../notes.vim' -c 'call timer_start(100, {-> feedkeys(\"inote\\<Esc>\", \"t\")})' -c 'call timer_start(500, {-> writefile([&modified], \"modified\")})' -c 'call timer_start(700, {-> execute(\"qa!\")})' -- q.md" &&
     if script --version >/dev/null 2>&1; then timeout 20 script -qec "$cmd" /dev/null; else timeout 20 script -q /dev/null sh -c "$cmd"; fi ) > /dev/null 2>&1 < /dev/null
   check "autosave: the buffer counts as saved after typing" '[ "$(cat "$tmp/q.md")" = note ] && [ "$(cat "$tmp/modified" 2>/dev/null)" = 0 ]'
+
+  # :wq on an existing note after typing: no W12 prompt (vim's own write would see the
+  # autosave as a change on disk), no temp file left. vim_run records the screen.
+  vim_run() { # vim_run <dir> <vim args...>: run vim in <dir> under a pty, screen to <dir>/screen
+    local d="$1" cmd; shift
+    cmd="$real_vim -n -u NONE -S '$here/../notes.vim' $*"
+    if script --version >/dev/null 2>&1; then (cd "$d" && timeout 20 script -qec "$cmd" screen)
+    else (cd "$d" && timeout 20 script -q screen sh -c "$cmd"); fi > /dev/null 2>&1 < /dev/null
+  }
+  mkdir "$tmp/wq" && printf 'old\n' > "$tmp/wq/n.md"
+  vim_run "$tmp/wq" "-c 'call timer_start(100, {-> feedkeys(\"inote\\<Esc>:wq\\r\", \"t\")})' -c 'call timer_start(1000, {-> execute(\"qa!\")})' -- n.md"
+  check ":wq after typing: saved, no W12 prompt, no temp file" \
+    '[ "$(cat "$tmp/wq/n.md")" = noteold ] && ! command -p grep -aq "really want to write" "$tmp/wq/screen" && [ ! -e "$tmp/wq/n.md.tmp" ]'
+
+  # A write that fails leaves the note on disk as it was and says so.
+  mkdir -p "$tmp/fail/n.md.tmp" && printf 'old\n' > "$tmp/fail/n.md"
+  vim_run "$tmp/fail" "-c 'call timer_start(100, {-> feedkeys(\"inew\\<Esc>\", \"t\")})' -c 'call timer_start(300, {-> writefile([\"other\"], \"n.md\")})' -c 'call timer_start(500, {-> execute(\"checktime\")})' -c 'call timer_start(700, {-> writefile(split(execute(\"messages\"), \"\\n\") + [\"line1=\" . getline(1)], \"msgs\")})' -c 'call timer_start(900, {-> execute(\"qa!\")})' -- n.md"
+  check "failed write: the note on disk is not cut short and the error is shown" \
+    '[ "$(cat "$tmp/fail/n.md")" = other ] && command -p grep -q "workspace-notes: not saved" "$tmp/fail/msgs"'
+  check "failed write, then a change on disk: the unsaved text stays in the buffer" 'command -p grep -qx "line1=newold" "$tmp/fail/msgs"'
 else
   echo "skip autosave: needs vim, script and timeout"
 fi

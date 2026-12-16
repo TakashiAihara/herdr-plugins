@@ -1,30 +1,37 @@
 " Write the note on every change (normal mode, typing, the completion menu), so the
 " pane can be closed at any moment without losing what was typed.
-" writefile() rather than :update / :write: when something else changed the file on
-" disk, those stop at a W12 (y/n) prompt that eats the next keystrokes. This pane owns
-" the note, so its text wins. A failed write (a full disk) is reported, not silenced.
-" No fsync: a sync per keystroke costs the disk and a pane close does not need it.
+" The write is a temp file renamed over the note: a full disk then leaves the old note
+" whole, and a reader never sees a half-written file. :w / :wq / :x take the same path
+" (BufWriteCmd), so vim never compares its own stale timestamp with these writes and
+" never stops at the W12 (y/n) prompt, which eats the next keystrokes. A failed write
+" is reported, not silenced. No fsync: a sync per keystroke costs the disk.
 set nofsync
-function! s:Save() abort
-  if !&modified
-    return
-  endif
+function! s:Write() abort
+  let l:path = expand('%:p')
+  let l:tmp = l:path . '.tmp'
   try
-    if writefile(getline(1, '$'), expand('%:p')) == 0
+    if writefile(getline(1, '$'), l:tmp) == 0 && rename(l:tmp, l:path) == 0
       setlocal nomodified
       return
     endif
-    let l:why = 'writefile failed'
+    let l:why = 'write failed'
   catch
     let l:why = v:exception
   endtry
+
   echohl ErrorMsg | echomsg 'workspace-notes: not saved: ' . l:why | echohl None
 endfunction
+function! s:Save() abort
+  if &modified
+    call s:Write()
+  endif
+endfunction
+
 augroup workspace_notes
   autocmd!
-  autocmd TextChanged,TextChangedI,TextChangedP,InsertLeave <buffer> call s:Save()
-  " The file changes on disk under vim's feet (these writes, or another program): take
-  " the disk copy while nothing is typed, keep the buffer (written next) otherwise,
-  " and never stop at the W11 prompt.
-  autocmd FileChangedShell <buffer> let v:fcs_choice = &modified ? '' : 'reload'
+  autocmd TextChanged,TextChangedI,TextChangedP <buffer> call s:Save()
+  autocmd BufWriteCmd <buffer> call s:Write()
+  " A change on disk is left alone (the next write puts this pane's text back), so
+  " there is no W11 prompt and no reload that would cost an undo step.
+  autocmd FileChangedShell <buffer> let v:fcs_choice = ''
 augroup END

@@ -25,7 +25,8 @@ description = "workspace-notes: open or close this workspace's note"
 - When Herdr detects an agent in a pane (`pane.agent_detected`), the workspace's note opens to the right of that pane, at 30% of its width, without taking focus.
 - The toggle closes the note in the focused workspace, and that workspace stays closed: later agents in it do not open the note again. Toggling again opens it (focused) and clears that.
 - So workspaces where you keep a note show it, and workspaces where you never want one stay clean, each on its own.
-- Every change is written to the file as you type, in insert mode and the completion menu too, so closing the pane in any way loses nothing. The pane owns the note: if another program rewrote the file, the next keystroke writes the pane's text over it, with no prompt in the way. A write that fails (a full disk) shows as an error in the pane. vim runs without a swap file, so the next open does not stop at a recovery prompt.
+- Every change is written to the file as you type, in insert mode and the completion menu too, so closing the pane in any way loses nothing; `:w`, `:wq` and `:x` work as usual. Each write goes to a temp file renamed over the note, so a failed write (a full disk) leaves the previous note whole and shows an error in the pane. The pane owns the note: if another program rewrote the file, the pane does not reload it, and the next keystroke writes the pane's text over it, with no prompt in the way. vim runs without a swap file, so the next open does not stop at a recovery prompt.
+- The file is written as UTF-8 with LF line ends, whatever `fileencoding` / `fileformat` your vimrc sets.
 - At most one note pane per workspace: a second agent in the same workspace, or two events at once, do not open another. After a Herdr restart the next agent opens one live note again; a note pane that came back as a plain shell is closed first.
 - The file is created on the first write, so workspaces where you never write anything leave no file. The directory and files are readable by your user only.
 
@@ -63,4 +64,4 @@ It is hidden only in the sense that nothing injects it; any process of your user
 bash workspace-notes/tests/notes_test.sh
 ```
 
-Runs `notes.sh` and `edit.sh` against a fake `herdr` and a fake `vim`, without Herdr, and `notes.vim` in a real `vim` under `script` (a pty): text typed in insert mode must be on disk when vim is quit without saving. That last check is skipped when `vim` or `script` is missing.
+Runs `notes.sh` and `edit.sh` against a fake `herdr` and a fake `vim`, without Herdr, and `notes.vim` in a real `vim` under `script` (a pty): text typed in insert mode must be on disk when vim is quit without saving. These checks are skipped when `vim`, `script` or `timeout` is missing (stock macOS has no `timeout`).

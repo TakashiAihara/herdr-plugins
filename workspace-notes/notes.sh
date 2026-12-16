@@ -68,9 +68,9 @@ check_pane() {
   fi
   recorded="$id"
   [[ "$out" == *"\"terminal_id\":\"$term\""* ]] && return 0
-  # The pane the event is about is never closed: an agent started in a restored note
-  # shell is the user's.
-  [[ "$id" != "$pane" && "$out" == *'"label":"Notes"'* && "$out" == *"\"workspace_id\":\"$ws\""* ]] && return 3
+  # On an agent event that pane is never closed: an agent started in a restored note
+  # shell is the user's. The toggle may close it: it was pressed in that shell.
+  [[ ( "$mode" == toggle || "$id" != "$pane" ) && "$out" == *'"label":"Notes"'* && "$out" == *"\"workspace_id\":\"$ws\""* ]] && return 3
   return 1
 }
 
