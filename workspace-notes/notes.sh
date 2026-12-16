@@ -34,18 +34,23 @@ if [[ -z "$state" || ! "$pane" =~ ^[A-Za-z0-9_:-]+$ || ! "$ws" =~ ^[A-Za-z0-9_-]
   echo "workspace-notes: Herdr gave no usable workspace or pane (workspace '$ws', pane '$pane', state dir '$state')" >&2
   exit 1
 fi
-mkdir -p "$state" "$dir" || exit 1
+mkdir -p "$state" "$dir" && chmod 700 "$dir" || exit 1
 
-# One run per workspace at a time: two agents detected together, or a toggle during an
-# open, would otherwise each open a pane and record only one. Another run holding the
-# lock does the work; a lock older than a minute was left by a run that was killed.
+# One run per workspace at a time: two agents detected together would otherwise each
+# open a pane and record only one. The lock is a file created with noclobber (O_EXCL):
+# mkdir is not exclusive with every coreutils (uutils mkdir let both of two concurrent
+# calls succeed in 51 of 200 tries). A lock older than a minute was left by a run that
+# was killed and is taken over.
+# shortcut: a toggle that finds the lock held is dropped, and two runs taking over the
+# same stale lock can both run; queue or rename-based takeover if either shows up.
 lock="$state/$ws.lock"
-if ! mkdir "$lock" 2>/dev/null; then
+take_lock() { (set -C; : > "$lock") 2>/dev/null; }
+if ! take_lock; then
   [[ -n "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]] || exit 0
-  rmdir "$lock" 2>/dev/null
-  mkdir "$lock" 2>/dev/null || exit 0
+  rm -f "$lock"
+  take_lock || exit 0
 fi
-trap 'rmdir "$lock" 2>/dev/null' EXIT
+trap 'rm -f "$lock"' EXIT
 
 # Returns 0 when the recorded note pane is still that pane (the terminal id is checked
 # too, because a pane id alone could later name another pane), 3 when Herdr restored it
@@ -63,7 +68,9 @@ check_pane() {
   fi
   recorded="$id"
   [[ "$out" == *"\"terminal_id\":\"$term\""* ]] && return 0
-  [[ "$out" == *'"label":"Notes"'* && "$out" == *"\"workspace_id\":\"$ws\""* ]] && return 3
+  # The pane the event is about is never closed: an agent started in a restored note
+  # shell is the user's.
+  [[ "$id" != "$pane" && "$out" == *'"label":"Notes"'* && "$out" == *"\"workspace_id\":\"$ws\""* ]] && return 3
   return 1
 }
 

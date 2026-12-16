@@ -65,6 +65,9 @@ check "open: narrows the note to 30%" 'called pane resize --pane w7:p2 --directi
 check "open: records the pane and its terminal" '[ "$(cat "$tmp/state/w7.pane")" = "w7:p9 term_new" ]'
 check "open: leaves no file until vim writes one" '[ ! -e "$note" ]'
 check "open: the note directory is private" '[ "$(ls -ld "$tmp/data/herdr/workspace-notes" | cut -c1-10)" = drwx------ ]'
+reset; mkdir -p "$tmp/data/herdr/workspace-notes"; chmod 755 "$tmp/data/herdr/workspace-notes"
+run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p2 w7)"
+check "open: a note directory made earlier with 0755 is made private" '[ "$(ls -ld "$tmp/data/herdr/workspace-notes" | cut -c1-10)" = drwx------ ]'
 check "open: releases the lock" '[ ! -e "$tmp/state/w7.lock" ]'
 
 # 2. Another agent in the same workspace while the note is open: nothing new.
@@ -88,6 +91,9 @@ check "open after restart: closes before it opens" '[ "$(command -p grep -n "pan
 reset; mkdir -p "$tmp/state"; echo "w7:p9 term_old" > "$tmp/state/w7.pane"; pane_get Notes term_restored w8
 run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p2 w7)"; rc=$?
 check "a Notes pane of another workspace under the old id is left alone" '[ $rc = 0 ] && ! called pane close w7:p9 && called $(open_args w7:p2 --no-focus)'
+reset; mkdir -p "$tmp/state"; echo "w7:p9 term_old" > "$tmp/state/w7.pane"; pane_get Notes term_restored
+run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p9 w7)"; rc=$?
+check "an agent started in the restored note shell: that pane is not closed" '[ $rc = 0 ] && ! called pane close w7:p9 && called $(open_args w7:p9 --no-focus)'
 reset; mkdir -p "$tmp/state"; echo "w7:p9 term_old" > "$tmp/state/w7.pane"; pane_get Notes term_restored
 run toggle HERDR_PANE_ID=w7:p2 HERDR_WORKSPACE_ID=w7; rc=$?
 check "toggle after restart: closes the restored shell and keeps the workspace closed" \
@@ -140,16 +146,16 @@ check "failed resize: exits 1 but keeps the opened note recorded" \
   '[ $rc = 1 ] && said "could not narrow it" && [ "$(cat "$tmp/state/w7.pane")" = "w7:p9 term_new" ]'
 
 # 9. One run per workspace at a time.
-reset; mkdir -p "$tmp/state/w7.lock"
+reset; mkdir -p "$tmp/state"; : > "$tmp/state/w7.lock"
 run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p2 w7)"; rc=$?
-check "lock held: exits 0 and calls nothing" '[ $rc = 0 ] && [ ! -s "$tmp/calls" ] && [ -d "$tmp/state/w7.lock" ]'
+check "lock held: exits 0 and calls nothing" '[ $rc = 0 ] && [ ! -s "$tmp/calls" ] && [ -f "$tmp/state/w7.lock" ]'
 touch -t 202001010000 "$tmp/state/w7.lock"
 run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p2 w7)"; rc=$?
 check "lock left by a killed run: taken over" '[ $rc = 0 ] && called $(open_args w7:p2 --no-focus) && [ ! -e "$tmp/state/w7.lock" ]'
 
 # 10. No vim: nothing is opened (the pane would only flash and close).
 reset; mkdir "$tmp/novim"
-for t in bash env mkdir find rmdir rm cat; do ln -s "$(command -v "$t")" "$tmp/novim/$t"; done
+for t in bash env mkdir chmod find rm cat; do ln -s "$(command -v "$t")" "$tmp/novim/$t"; done
 : > "$tmp/calls"
 env PATH="$tmp/novim" HERDR_BIN_PATH="$tmp/bin/herdr" FAKE_CALLS="$tmp/calls" FAKE_DIR="$tmp/fake" HERDR_PLUGIN_STATE_DIR="$tmp/state" \
   XDG_DATA_HOME="$tmp/data" HERDR_PLUGIN_EVENT_JSON="$(ev w7:p2 w7)" "$tmp/novim/bash" "$script" open > "$tmp/out" 2>&1; rc=$?
@@ -180,9 +186,11 @@ check "unknown mode: usage error" '[ $rc = 2 ] && said "usage: notes.sh open|tog
 cat > "$tmp/bin/vim" <<'FAKE'
 #!/usr/bin/env bash
 printf '%s\t' "$@" > "$FAKE_CALLS"
+umask > "$FAKE_CALLS.umask"
 FAKE
 env PATH="$tmp/bin:$PATH" FAKE_CALLS="$tmp/calls" HERDR_PLUGIN_ROOT="$here/.." WORKSPACE_NOTE="$tmp/n.md" bash "$here/../edit.sh"; rc=$?
 check "edit: vim -n -S notes.vim -- <note>" '[ $rc = 0 ] && [ "$(cat "$tmp/calls")" = "$(printf -- "-n\t-S\t%s\t--\t%s\t" "$here/../notes.vim" "$tmp/n.md")" ]'
+check "edit: vim creates the note readable by the user only (umask 077)" '[ "$(cat "$tmp/calls.umask")" = 0077 ]'
 : > "$tmp/calls"
 env PATH="$tmp/bin:$PATH" FAKE_CALLS="$tmp/calls" HERDR_PLUGIN_ROOT="$here/.." bash "$here/../edit.sh" > "$tmp/out" 2>&1; rc=$?
 check "edit: refuses to start without a note" '[ $rc != 0 ] && said WORKSPACE_NOTE && [ ! -s "$tmp/calls" ]'
@@ -190,7 +198,7 @@ check "edit: refuses to start without a note" '[ $rc != 0 ] && said WORKSPACE_NO
 # 13. notes.vim writes what is typed while still in insert mode, before vim is killed.
 # A timer quits vim with :qa! 300 ms after the keys, so only the autosave can have written.
 real_vim="$(PATH="${PATH#"$tmp/bin:"}" command -v vim)"
-if [ -n "$real_vim" ] && command -v script >/dev/null; then
+if [ -n "$real_vim" ] && command -v script >/dev/null && command -v timeout >/dev/null; then
   typed() { # typed <vim script> <file>
     local cmd
     cmd="$real_vim -n -u NONE -S '$1' -c 'call timer_start(300, {-> execute(\"qa!\")})' -c 'call feedkeys(\"igoal\", \"t\")' -- '$2'"
@@ -205,8 +213,21 @@ if [ -n "$real_vim" ] && command -v script >/dev/null; then
   typed "$tmp/empty.vim" "$tmp/control.md"
   check "autosave: insert-mode typing is on disk when vim is killed" '[ "$(cat "$tmp/typed.md" 2>/dev/null)" = goal ]'
   check "autosave control: without notes.vim nothing is written" '[ ! -s "$tmp/control.md" ]'
+
+  # Another program rewrites the note, then the user types and vim re-checks the file:
+  # the typing must still reach the disk, with no W11/W12 prompt swallowing it.
+  ( cd "$tmp" && printf 'old\n' > ext.md &&
+    cmd="$real_vim -n -u NONE -S '$here/../notes.vim' -c 'call timer_start(100, {-> writefile([\"external\"], \"ext.md\")})' -c 'call timer_start(500, {-> feedkeys(\"Ityped \", \"t\")})' -c 'call timer_start(700, {-> execute(\"checktime\")})' -c 'call timer_start(800, {-> feedkeys(\"more\", \"t\")})' -c 'call timer_start(1100, {-> execute(\"qa!\")})' -- ext.md" &&
+    if script --version >/dev/null 2>&1; then timeout 20 script -qec "$cmd" /dev/null; else timeout 20 script -q /dev/null sh -c "$cmd"; fi ) > /dev/null 2>&1 < /dev/null
+  check "autosave after a change on disk: typing is saved, nothing waits at a prompt" '[ "$(cat "$tmp/ext.md")" = "typed moreold" ]'
+
+  # After the autosave the buffer counts as saved, so a plain :q closes the note (no E37).
+  ( cd "$tmp" && rm -f modified q.md &&
+    cmd="$real_vim -n -u NONE -S '$here/../notes.vim' -c 'call timer_start(100, {-> feedkeys(\"inote\\<Esc>\", \"t\")})' -c 'call timer_start(500, {-> writefile([&modified], \"modified\")})' -c 'call timer_start(700, {-> execute(\"qa!\")})' -- q.md" &&
+    if script --version >/dev/null 2>&1; then timeout 20 script -qec "$cmd" /dev/null; else timeout 20 script -q /dev/null sh -c "$cmd"; fi ) > /dev/null 2>&1 < /dev/null
+  check "autosave: the buffer counts as saved after typing" '[ "$(cat "$tmp/q.md")" = note ] && [ "$(cat "$tmp/modified" 2>/dev/null)" = 0 ]'
 else
-  echo "skip autosave: no vim or script"
+  echo "skip autosave: needs vim, script and timeout"
 fi
 
 exit $fail
