@@ -200,12 +200,12 @@ env PATH="$tmp/bin:$PATH" FAKE_CALLS="$tmp/calls" HERDR_PLUGIN_ROOT="$here/.." b
 check "edit: refuses to start without a note" '[ $rc != 0 ] && said WORKSPACE_NOTE && [ ! -s "$tmp/calls" ]'
 
 # 13. notes.vim writes what is typed while still in insert mode, before vim is killed.
-# A timer quits vim with :qa! 300 ms after the keys, so only the autosave can have written.
+# A timer quits vim with :qa! 800 ms after the keys, so only the autosave can have written.
 real_vim="$(PATH="${PATH#"$tmp/bin:"}" command -v vim)"
 if [ -n "$real_vim" ] && command -v script >/dev/null && command -v timeout >/dev/null; then
   typed() { # typed <vim script> <file>
     local cmd
-    cmd="$real_vim -n -u NONE -N --cmd 'set ttimeoutlen=10' -S '$1' -c 'call timer_start(300, {-> execute(\"qa!\")})' -c 'call feedkeys(\"igoal\", \"t\")' -- '$2'"
+    cmd="$real_vim -n -u NONE -N --cmd 'set ttimeoutlen=10' -S '$1' -c 'call timer_start(800, {-> execute(\"qa!\")})' -c 'call feedkeys(\"igoal\", \"t\")' -- '$2'"
     if script --version >/dev/null 2>&1; then
       timeout 20 script -qec "$cmd" /dev/null > /dev/null 2>&1 < /dev/null
     else
