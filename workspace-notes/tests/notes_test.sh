@@ -36,7 +36,7 @@ chmod +x "$tmp/bin/herdr"
 printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/vim"; chmod +x "$tmp/bin/vim"
 
 fail=0
-check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; return 1; fi; }
 ev() { printf '{"event":"pane_agent_detected","data":{"type":"pane_agent_detected","pane_id":"%s","workspace_id":"%s","agent":"claude"}}' "$1" "$2"; }
 # called <args...>: herdr was called with exactly these arguments.
 called() { command -p grep -qxF -- "$(printf '%s\t' "$@")" "$tmp/calls"; }
@@ -200,42 +200,46 @@ env PATH="$tmp/bin:$PATH" FAKE_CALLS="$tmp/calls" HERDR_PLUGIN_ROOT="$here/.." b
 check "edit: refuses to start without a note" '[ $rc != 0 ] && said WORKSPACE_NOTE && [ ! -s "$tmp/calls" ]'
 
 # 13. notes.vim writes what is typed while still in insert mode, before vim is killed.
-# A timer quits vim with :qa! 300 ms after the keys, so only the autosave can have written.
+# vim runs with -N like a user's (a vimrc makes it nocompatible) and without terminal
+# queries (t_u7 / t_RV / ...): under `script` on CI their replies arrived as keystrokes.
+# A timer quits vim with :qa! 800 ms after the keys, so only the autosave can have written.
 real_vim="$(PATH="${PATH#"$tmp/bin:"}" command -v vim)"
 if [ -n "$real_vim" ] && command -v script >/dev/null && command -v timeout >/dev/null; then
   typed() { # typed <vim script> <file>
     local cmd
-    cmd="$real_vim -n -u NONE -S '$1' -c 'call timer_start(300, {-> execute(\"qa!\")})' -c 'call feedkeys(\"igoal\", \"t\")' -- '$2'"
+    cmd="$real_vim -n -u NONE -N --cmd 'set ttimeoutlen=10 t_u7= t_RV= t_RF= t_RB=' -S '$1' -c 'call timer_start(700, {-> writefile(split(execute(\"messages\"), \"\\n\") + [\"mode=\" . mode()], \"$2.msgs\")})' -c 'call timer_start(800, {-> execute(\"qa!\")})' -c 'call timer_start(100, {-> feedkeys(\"igoal\", \"t\")})' -- '$2'"
     if script --version >/dev/null 2>&1; then
-      timeout 20 script -qec "$cmd" /dev/null > /dev/null 2>&1 < /dev/null
+      timeout 20 script -qec "$cmd" "$2.screen" > /dev/null 2>&1 < /dev/null
     else
-      timeout 20 script -q /dev/null sh -c "$cmd" > /dev/null 2>&1 < /dev/null
+      timeout 20 script -q "$2.screen" sh -c "$cmd" > /dev/null 2>&1 < /dev/null
     fi
   }
   typed "$here/../notes.vim" "$tmp/typed.md"
   : > "$tmp/empty.vim"
   typed "$tmp/empty.vim" "$tmp/control.md"
-  check "autosave: insert-mode typing is on disk when vim is killed" '[ "$(cat "$tmp/typed.md" 2>/dev/null)" = goal ]'
+  check "autosave: insert-mode typing is on disk when vim is killed" '[ "$(cat "$tmp/typed.md" 2>/dev/null)" = goal ]' ||
+    { echo "--- typed.md: [$(cat "$tmp/typed.md" 2>&1)]"; echo "--- vim messages:"; cat "$tmp/typed.md.msgs" 2>&1; echo "--- screen:"; tr -cd '[:print:]\n' < "$tmp/typed.md.screen" | tail -5; }
   check "autosave control: without notes.vim nothing is written" '[ ! -s "$tmp/control.md" ]'
 
   # Another program rewrites the note, then the user types and vim re-checks the file:
   # the typing must still reach the disk, with no W11/W12 prompt swallowing it.
   ( cd "$tmp" && printf 'old\n' > ext.md &&
-    cmd="$real_vim -n -u NONE -S '$here/../notes.vim' -c 'call timer_start(100, {-> writefile([\"external\"], \"ext.md\")})' -c 'call timer_start(500, {-> feedkeys(\"Ityped \", \"t\")})' -c 'call timer_start(700, {-> execute(\"checktime\")})' -c 'call timer_start(800, {-> feedkeys(\"more\", \"t\")})' -c 'call timer_start(1100, {-> execute(\"qa!\")})' -- ext.md" &&
+    cmd="$real_vim -n -u NONE -N --cmd 'set ttimeoutlen=10 t_u7= t_RV= t_RF= t_RB=' -S '$here/../notes.vim' -c 'call timer_start(100, {-> writefile([\"external\"], \"ext.md\")})' -c 'call timer_start(500, {-> feedkeys(\"Ityped \", \"t\")})' -c 'call timer_start(700, {-> execute(\"checktime\")})' -c 'call timer_start(800, {-> feedkeys(\"more\", \"t\")})' -c 'call timer_start(1100, {-> execute(\"qa!\")})' -- ext.md" &&
     if script --version >/dev/null 2>&1; then timeout 20 script -qec "$cmd" /dev/null; else timeout 20 script -q /dev/null sh -c "$cmd"; fi ) > /dev/null 2>&1 < /dev/null
   check "autosave after a change on disk: typing is saved, nothing waits at a prompt" '[ "$(cat "$tmp/ext.md")" = "typed moreold" ]'
 
   # After the autosave the buffer counts as saved, so a plain :q closes the note (no E37).
-  ( cd "$tmp" && rm -f modified q.md &&
-    cmd="$real_vim -n -u NONE -S '$here/../notes.vim' -c 'call timer_start(100, {-> feedkeys(\"inote\\<Esc>\", \"t\")})' -c 'call timer_start(500, {-> writefile([&modified], \"modified\")})' -c 'call timer_start(700, {-> execute(\"qa!\")})' -- q.md" &&
+  # q.md exists, so the save takes the temp-file path (a new note is saved by vim itself).
+  ( cd "$tmp" && rm -f modified && printf 'x\n' > q.md &&
+    cmd="$real_vim -n -u NONE -N --cmd 'set ttimeoutlen=10 t_u7= t_RV= t_RF= t_RB=' -S '$here/../notes.vim' -c 'call timer_start(100, {-> feedkeys(\"inote\\<Esc>\", \"t\")})' -c 'call timer_start(500, {-> writefile([&modified], \"modified\")})' -c 'call timer_start(700, {-> execute(\"qa!\")})' -- q.md" &&
     if script --version >/dev/null 2>&1; then timeout 20 script -qec "$cmd" /dev/null; else timeout 20 script -q /dev/null sh -c "$cmd"; fi ) > /dev/null 2>&1 < /dev/null
-  check "autosave: the buffer counts as saved after typing" '[ "$(cat "$tmp/q.md")" = note ] && [ "$(cat "$tmp/modified" 2>/dev/null)" = 0 ]'
+  check "autosave: the buffer counts as saved after typing" '[ "$(cat "$tmp/q.md")" = notex ] && [ "$(cat "$tmp/modified" 2>/dev/null)" = 0 ]'
 
   # :wq on an existing note after typing: no W12 prompt (vim's own write would see the
   # autosave as a change on disk), no temp file left. vim_run records the screen.
   vim_run() { # vim_run <dir> <vim args...>: run vim in <dir> under a pty, screen to <dir>/screen
     local d="$1" cmd; shift
-    cmd="$real_vim -n -u NONE -S '$here/../notes.vim' $*"
+    cmd="$real_vim -n -u NONE -N --cmd 'set ttimeoutlen=10 t_u7= t_RV= t_RF= t_RB=' -S '$here/../notes.vim' $*"
     if script --version >/dev/null 2>&1; then (cd "$d" && timeout 20 script -qec "$cmd" screen)
     else (cd "$d" && timeout 20 script -q screen sh -c "$cmd"); fi > /dev/null 2>&1 < /dev/null
   }
@@ -243,6 +247,33 @@ if [ -n "$real_vim" ] && command -v script >/dev/null && command -v timeout >/de
   vim_run "$tmp/wq" "-c 'call timer_start(100, {-> feedkeys(\"inote\\<Esc>:wq\\r\", \"t\")})' -c 'call timer_start(1000, {-> execute(\"qa!\")})' -- n.md"
   check ":wq after typing: saved, no W12 prompt, no temp file" \
     '[ "$(cat "$tmp/wq/n.md")" = noteold ] && ! command -p grep -aq "really want to write" "$tmp/wq/screen" && [ ! -e "$tmp/wq/n.md.tmp" ]'
+
+  # A note that did not exist: after the first autosave a file check (focus back,
+  # :checktime) must not stop at W13 "created after editing started".
+  mkdir "$tmp/new"
+  vim_run "$tmp/new" "-c 'call timer_start(100, {-> feedkeys(\"itest memo\\<Esc>\", \"t\")})' -c 'call timer_start(400, {-> execute(\"checktime\")})' -c 'call timer_start(500, {-> writefile([mode()], \"mode\")})' -c 'call timer_start(700, {-> execute(\"qa!\")})' -- n.md"
+  check "new note, then a file check: saved, vim is not waiting at a prompt" \
+    '[ "$(cat "$tmp/new/n.md")" = "test memo" ] && [ "$(cat "$tmp/new/mode" 2>/dev/null)" = n ]'
+
+  # :wq as the very first save of a new note (BufWriteCmd takes the first-write path).
+  mkdir "$tmp/neww"
+  vim_run "$tmp/neww" "-c 'autocmd! workspace_notes TextChanged,TextChangedI,TextChangedP' -c 'call timer_start(100, {-> feedkeys(\"inote\\<Esc>:wq\\r\", \"t\")})' -c 'call timer_start(800, {-> writefile([], \"stuck\")})' -c 'call timer_start(1000, {-> execute(\"qa!\")})' -- n.md"
+  check ":wq as the first save of a new note: saved and quit" '[ "$(cat "$tmp/neww/n.md")" = note ] && [ ! -e "$tmp/neww/stuck" ]'
+
+  # The file appears before the first keystroke: still no W13, the pane's text is written,
+  # and a write autocmd from the user's vimrc does not run on the first write.
+  mkdir "$tmp/appear"
+  vim_run "$tmp/appear" "-c 'autocmd BufWritePre * call writefile([\"ran\"], \"hook\")' -c 'call timer_start(100, {-> writefile([\"other\"], \"n.md\")})' -c 'call timer_start(300, {-> feedkeys(\"itest\\<Esc>\", \"t\")})' -c 'call timer_start(500, {-> execute(\"checktime\")})' -c 'call timer_start(600, {-> writefile([mode()], \"mode\")})' -c 'call timer_start(800, {-> execute(\"qa!\")})' -- n.md"
+  check "file created before the first keystroke: the pane's text wins, no prompt" \
+    '[ "$(cat "$tmp/appear/n.md")" = test ] && [ "$(cat "$tmp/appear/mode" 2>/dev/null)" = n ]'
+  check "first write of a new note: the user's BufWritePre does not run" '[ ! -e "$tmp/appear/hook" ]'
+
+  # After that first write, later saves take the temp-file path: a change on disk then
+  # typing must not stop at W12 (vim's own write would).
+  mkdir "$tmp/later"
+  vim_run "$tmp/later" "-c 'call timer_start(100, {-> feedkeys(\"ia\\<Esc>\", \"t\")})' -c 'call timer_start(300, {-> writefile([\"other\"], \"n.md\")})' -c 'call timer_start(500, {-> feedkeys(\"ib\\<Esc>\", \"t\")})' -c 'call timer_start(700, {-> writefile([mode()], \"mode\")})' -c 'call timer_start(900, {-> execute(\"qa!\")})' -- n.md"
+  check "new note, saved once, changed on disk, typed again: saved, no prompt" \
+    '[ "$(cat "$tmp/later/n.md")" = ba ] && [ "$(cat "$tmp/later/mode" 2>/dev/null)" = n ]'
 
   # A write that fails leaves the note on disk as it was and says so.
   mkdir -p "$tmp/fail/n.md.tmp" && printf 'old\n' > "$tmp/fail/n.md"
