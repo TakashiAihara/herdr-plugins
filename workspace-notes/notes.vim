@@ -10,6 +10,13 @@ function! s:Write() abort
   let l:path = expand('%:p')
   let l:tmp = l:path . '.tmp'
   try
+    " The first write of a note that did not exist goes through vim itself: otherwise
+    " vim keeps the buffer marked as a new file, and the next file check stops at W13
+    " ("created after editing started"), whose prompt eats the next keystroke.
+    if !filereadable(l:path)
+      silent write
+      return
+    endif
     if writefile(getline(1, '$'), l:tmp) == 0 && rename(l:tmp, l:path) == 0
       setlocal nomodified
       return

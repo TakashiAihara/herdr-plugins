@@ -244,6 +244,13 @@ if [ -n "$real_vim" ] && command -v script >/dev/null && command -v timeout >/de
   check ":wq after typing: saved, no W12 prompt, no temp file" \
     '[ "$(cat "$tmp/wq/n.md")" = noteold ] && ! command -p grep -aq "really want to write" "$tmp/wq/screen" && [ ! -e "$tmp/wq/n.md.tmp" ]'
 
+  # A note that did not exist: after the first autosave a file check (focus back,
+  # :checktime) must not stop at W13 "created after editing started".
+  mkdir "$tmp/new"
+  vim_run "$tmp/new" "-c 'call timer_start(100, {-> feedkeys(\"itest memo\\<Esc>\", \"t\")})' -c 'call timer_start(400, {-> execute(\"checktime\")})' -c 'call timer_start(500, {-> writefile([mode()], \"mode\")})' -c 'call timer_start(700, {-> execute(\"qa!\")})' -- n.md"
+  check "new note, then a file check: saved, vim is not waiting at a prompt" \
+    '[ "$(cat "$tmp/new/n.md")" = "test memo" ] && [ "$(cat "$tmp/new/mode" 2>/dev/null)" = n ]'
+
   # A write that fails leaves the note on disk as it was and says so.
   mkdir -p "$tmp/fail/n.md.tmp" && printf 'old\n' > "$tmp/fail/n.md"
   vim_run "$tmp/fail" "-c 'call timer_start(100, {-> feedkeys(\"inew\\<Esc>\", \"t\")})' -c 'call timer_start(300, {-> writefile([\"other\"], \"n.md\")})' -c 'call timer_start(500, {-> execute(\"checktime\")})' -c 'call timer_start(700, {-> writefile(split(execute(\"messages\"), \"\\n\") + [\"line1=\" . getline(1)], \"msgs\")})' -c 'call timer_start(900, {-> execute(\"qa!\")})' -- n.md"
