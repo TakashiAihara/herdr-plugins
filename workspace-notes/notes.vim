@@ -16,12 +16,13 @@ function! s:Write() abort
   try
     " The first write of a note vim opened as new goes through vim itself: otherwise vim
     " keeps the buffer marked as new, and the next file check stops at W13 ("created
-    " after editing started"), whose prompt eats the next keystroke. It overwrites a file
-    " that appeared meanwhile without E13 (it is the buffer's own name). s:Write only
-    " runs inside the autocmds below, which are not nested, so this write neither
-    " re-enters BufWriteCmd nor runs the user's write autocmds; keep them non-nested.
+    " after editing started"), whose prompt eats the next keystroke. write! overwrites a
+    " file that appeared since vim opened the note: with 'nocompatible' (any vimrc) a
+    " plain write stops at E13 there, and this pane owns the note. s:Write runs inside
+    " the autocmds below; in the measurements this write neither re-entered BufWriteCmd
+    " nor ran BufWritePre/BufWritePost.
     if b:workspace_notes_new
-      silent write
+      silent write!
       let b:workspace_notes_new = 0
       return
     endif
