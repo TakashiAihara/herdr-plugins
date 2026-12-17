@@ -251,6 +251,26 @@ if [ -n "$real_vim" ] && command -v script >/dev/null && command -v timeout >/de
   check "new note, then a file check: saved, vim is not waiting at a prompt" \
     '[ "$(cat "$tmp/new/n.md")" = "test memo" ] && [ "$(cat "$tmp/new/mode" 2>/dev/null)" = n ]'
 
+  # :wq as the very first save of a new note (BufWriteCmd takes the first-write path).
+  mkdir "$tmp/neww"
+  vim_run "$tmp/neww" "-c 'autocmd! workspace_notes TextChanged,TextChangedI,TextChangedP' -c 'call timer_start(100, {-> feedkeys(\"inote\\<Esc>:wq\\r\", \"t\")})' -c 'call timer_start(800, {-> writefile([], \"stuck\")})' -c 'call timer_start(1000, {-> execute(\"qa!\")})' -- n.md"
+  check ":wq as the first save of a new note: saved and quit" '[ "$(cat "$tmp/neww/n.md")" = note ] && [ ! -e "$tmp/neww/stuck" ]'
+
+  # The file appears before the first keystroke: still no W13, the pane's text is written,
+  # and a write autocmd from the user's vimrc does not run on the first write.
+  mkdir "$tmp/appear"
+  vim_run "$tmp/appear" "-c 'autocmd BufWritePre * call writefile([\"ran\"], \"hook\")' -c 'call timer_start(100, {-> writefile([\"other\"], \"n.md\")})' -c 'call timer_start(300, {-> feedkeys(\"itest\\<Esc>\", \"t\")})' -c 'call timer_start(500, {-> execute(\"checktime\")})' -c 'call timer_start(600, {-> writefile([mode()], \"mode\")})' -c 'call timer_start(800, {-> execute(\"qa!\")})' -- n.md"
+  check "file created before the first keystroke: the pane's text wins, no prompt" \
+    '[ "$(cat "$tmp/appear/n.md")" = test ] && [ "$(cat "$tmp/appear/mode" 2>/dev/null)" = n ]'
+  check "first write of a new note: the user's BufWritePre does not run" '[ ! -e "$tmp/appear/hook" ]'
+
+  # After that first write, later saves take the temp-file path: a change on disk then
+  # typing must not stop at W12 (vim's own write would).
+  mkdir "$tmp/later"
+  vim_run "$tmp/later" "-c 'call timer_start(100, {-> feedkeys(\"ia\\<Esc>\", \"t\")})' -c 'call timer_start(300, {-> writefile([\"other\"], \"n.md\")})' -c 'call timer_start(500, {-> feedkeys(\"ib\\<Esc>\", \"t\")})' -c 'call timer_start(700, {-> writefile([mode()], \"mode\")})' -c 'call timer_start(900, {-> execute(\"qa!\")})' -- n.md"
+  check "new note, saved once, changed on disk, typed again: saved, no prompt" \
+    '[ "$(cat "$tmp/later/n.md")" = ba ] && [ "$(cat "$tmp/later/mode" 2>/dev/null)" = n ]'
+
   # A write that fails leaves the note on disk as it was and says so.
   mkdir -p "$tmp/fail/n.md.tmp" && printf 'old\n' > "$tmp/fail/n.md"
   vim_run "$tmp/fail" "-c 'call timer_start(100, {-> feedkeys(\"inew\\<Esc>\", \"t\")})' -c 'call timer_start(300, {-> writefile([\"other\"], \"n.md\")})' -c 'call timer_start(500, {-> execute(\"checktime\")})' -c 'call timer_start(700, {-> writefile(split(execute(\"messages\"), \"\\n\") + [\"line1=\" . getline(1)], \"msgs\")})' -c 'call timer_start(900, {-> execute(\"qa!\")})' -- n.md"
