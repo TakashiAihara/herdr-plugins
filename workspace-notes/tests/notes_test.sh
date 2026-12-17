@@ -207,7 +207,7 @@ real_vim="$(PATH="${PATH#"$tmp/bin:"}" command -v vim)"
 if [ -n "$real_vim" ] && command -v script >/dev/null && command -v timeout >/dev/null; then
   typed() { # typed <vim script> <file>
     local cmd
-    cmd="$real_vim -n -u NONE -N --cmd 'set ttimeoutlen=10 t_u7= t_RV= t_RF= t_RB=' -S '$1' -c 'call timer_start(700, {-> writefile(split(execute(\"messages\"), \"\\n\") + [\"mode=\" . mode()], \"$2.msgs\")})' -c 'call timer_start(800, {-> execute(\"qa!\")})' -c 'call feedkeys(\"igoal\", \"t\")' -- '$2'"
+    cmd="$real_vim -n -u NONE -N --cmd 'set ttimeoutlen=10 t_u7= t_RV= t_RF= t_RB=' -S '$1' -c 'call timer_start(700, {-> writefile(split(execute(\"messages\"), \"\\n\") + [\"mode=\" . mode()], \"$2.msgs\")})' -c 'call timer_start(800, {-> execute(\"qa!\")})' -c 'call timer_start(100, {-> feedkeys(\"igoal\", \"t\")})' -- '$2'"
     if script --version >/dev/null 2>&1; then
       timeout 20 script -qec "$cmd" "$2.screen" > /dev/null 2>&1 < /dev/null
     else
