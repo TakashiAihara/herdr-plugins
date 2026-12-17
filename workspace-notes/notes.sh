@@ -2,7 +2,8 @@
 # Keeps one note per workspace in a plain markdown file named after the workspace id and
 # shows it in vim to the right of a pane. "open" runs when Herdr detects an agent and
 # opens the note unless the toggle closed it in that workspace; "toggle" closes an open
-# note and remembers that, or opens it again.
+# note and remembers that, or opens it again; "focus" moves between the note and the
+# pane to its left, opening the note first when it is not open.
 set -u
 umask 077
 
@@ -25,8 +26,8 @@ case "$mode" in
     pane="${BASH_REMATCH[1]}"
     ws="${BASH_REMATCH[2]}"
     ;;
-  toggle) ;;
-  *) echo "usage: notes.sh open|toggle" >&2; exit 2 ;;
+  toggle | focus) ;;
+  *) echo "usage: notes.sh open|toggle|focus" >&2; exit 2 ;;
 esac
 
 # The workspace id becomes a file name, so only the characters Herdr uses in ids pass.
@@ -70,13 +71,23 @@ check_pane() {
   [[ "$out" == *"\"terminal_id\":\"$term\""* ]] && return 0
   # On an agent event that pane is never closed: an agent started in a restored note
   # shell is the user's. The toggle may close it: it was pressed in that shell.
-  [[ ( "$mode" == toggle || "$id" != "$pane" ) && "$out" == *'"label":"Notes"'* && "$out" == *"\"workspace_id\":\"$ws\""* ]] && return 3
+  [[ ( "$mode" != open || "$id" != "$pane" ) && "$out" == *'"label":"Notes"'* && "$out" == *"\"workspace_id\":\"$ws\""* ]] && return 3
   return 1
 }
 
 check_pane
 case $? in
   0)
+    if [[ "$mode" == focus ]]; then
+      # The note opens to the right of the pane it serves, so from the note that pane
+      # is the left neighbour.
+      if [[ "$pane" == "$recorded" ]]; then
+        out="$("$herdr" pane focus --pane "$recorded" --direction left 2>&1)"
+      else
+        out="$("$herdr" plugin pane focus "$recorded" 2>&1)"
+      fi || { echo "workspace-notes: could not move the focus: $out" >&2; exit 1; }
+      exit 0
+    fi
     [[ "$mode" == toggle ]] || exit 0
     out="$("$herdr" plugin pane close "$recorded" 2>&1)" || { echo "workspace-notes: could not close $recorded: $out" >&2; exit 1; }
     rm -f "$state/$ws.pane"
@@ -92,6 +103,9 @@ case $? in
       : > "$state/$ws.closed" || exit 1
       exit 0
     fi
+    # Pressed inside that shell, there is no pane left to open the note next to; the
+    # next press opens it.
+    [[ "$mode" == focus && "$pane" == "$recorded" ]] && exit 0
     ;;
 esac
 

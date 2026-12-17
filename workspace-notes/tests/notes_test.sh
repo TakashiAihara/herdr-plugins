@@ -20,6 +20,7 @@ case "$1 $2" in
     echo '{"error":{"code":"pane_not_found","message":"pane not found"}}'; exit 1 ;;
   "pane close") [ -e "$FAKE_DIR/paneclose.fail" ] && { echo '{"error":{"code":"x"}}'; exit 1; }; echo '{"result":{}}' ;;
   "pane resize") [ -e "$FAKE_DIR/resize.fail" ] && { echo '{"error":{"code":"x"}}'; exit 1; }; echo '{"result":{}}' ;;
+  "pane focus") [ -e "$FAKE_DIR/focus.fail" ] && { echo '{"error":{"code":"x"}}'; exit 1; }; echo '{"result":{}}' ;;
   "plugin pane")
     case "$3" in
       open) [ -e "$FAKE_DIR/open.fail" ] && { echo '{"error":{"code":"x"}}'; exit 1; }
@@ -27,6 +28,8 @@ case "$1 $2" in
         echo '{"result":{"plugin_pane":{"entrypoint":"edit","pane":{"label":"Notes","pane_id":"w7:p9","tab_id":"w7:t1","terminal_id":"term_new","workspace_id":"w7"},"plugin_id":"takashiaihara.workspace-notes"},"type":"plugin_pane_opened"}}' ;;
       close) [ -e "$FAKE_DIR/close.fail" ] && { echo '{"error":{"code":"plugin_pane_not_found"}}'; exit 1; }
         echo '{"result":{"type":"plugin_pane_closed"}}' ;;
+      focus) [ -e "$FAKE_DIR/focus.fail" ] && { echo '{"error":{"code":"plugin_pane_not_found"}}'; exit 1; }
+        echo '{"result":{"type":"plugin_pane_focused"}}' ;;
     esac ;;
 esac
 exit 0
@@ -149,6 +152,30 @@ run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p2 w7)"; rc=$?
 check "failed resize: exits 1 but keeps the opened note recorded" \
   '[ $rc = 1 ] && said "could not narrow it" && [ "$(cat "$tmp/state/w7.pane")" = "w7:p9 term_new" ]'
 
+# 8b. The focus key: into the note from elsewhere, back to the left pane from the note.
+reset; record_open
+run focus HERDR_PANE_ID=w7:p2 HERDR_WORKSPACE_ID=w7; rc=$?
+check "focus from the agent: focuses the note, opens and closes nothing" \
+  '[ $rc = 0 ] && called plugin pane focus w7:p9 && ! calls_like plugin pane open && ! calls_like plugin pane close && ! calls_like pane focus --pane'
+run focus HERDR_PANE_ID=w7:p9 HERDR_WORKSPACE_ID=w7; rc=$?
+check "focus from the note: back to the pane on its left" \
+  '[ $rc = 0 ] && called pane focus --pane w7:p9 --direction left && ! calls_like plugin pane focus && [ -e "$tmp/state/w7.pane" ]'
+: > "$tmp/fake/focus.fail"
+run focus HERDR_PANE_ID=w7:p2 HERDR_WORKSPACE_ID=w7; rc=$?
+check "focus that Herdr refuses: exits 1 and says so" '[ $rc = 1 ] && said "could not move the focus"'
+reset; mkdir -p "$tmp/state"; : > "$tmp/state/w7.closed"
+run focus HERDR_PANE_ID=w7:p2 HERDR_WORKSPACE_ID=w7; rc=$?
+check "focus with the note closed: opens it focused and clears the closed mark" \
+  '[ $rc = 0 ] && called $(open_args w7:p2 --focus) && [ ! -e "$tmp/state/w7.closed" ]'
+reset; mkdir -p "$tmp/state"; echo "w7:p9 term_old" > "$tmp/state/w7.pane"; pane_get Notes term_restored
+run focus HERDR_PANE_ID=w7:p9 HERDR_WORKSPACE_ID=w7; rc=$?
+check "focus pressed inside a restored note shell: closes it and opens nothing next to the closed pane" \
+  '[ $rc = 0 ] && called pane close w7:p9 && ! calls_like plugin pane open && [ ! -e "$tmp/state/w7.closed" ]'
+reset; mkdir -p "$tmp/state"; echo "w7:p9 term_old" > "$tmp/state/w7.pane"; pane_get Notes term_restored
+run focus HERDR_PANE_ID=w7:p2 HERDR_WORKSPACE_ID=w7; rc=$?
+check "focus from the agent with a restored note shell: closes it and opens a live note focused" \
+  '[ $rc = 0 ] && called pane close w7:p9 && called $(open_args w7:p2 --focus)'
+
 # 9. One run per workspace at a time.
 reset; mkdir -p "$tmp/state"; : > "$tmp/state/w7.lock"
 run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p2 w7)"; rc=$?
@@ -184,7 +211,7 @@ check "toggle without a pane: refused" '[ $rc = 1 ] && said "no usable workspace
 run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p2 w7)" HERDR_PLUGIN_STATE_DIR=; rc=$?
 check "no state dir: refused" '[ $rc = 1 ] && said "no usable workspace" && [ ! -s "$tmp/calls" ]'
 run bogus; rc=$?
-check "unknown mode: usage error" '[ $rc = 2 ] && said "usage: notes.sh open|toggle" && [ ! -s "$tmp/calls" ]'
+check "unknown mode: usage error" '[ $rc = 2 ] && said "usage: notes.sh open|toggle|focus" && [ ! -s "$tmp/calls" ]'
 
 # 12. edit.sh starts vim on the note with the autosave script and no swap file.
 cat > "$tmp/bin/vim" <<'FAKE'
