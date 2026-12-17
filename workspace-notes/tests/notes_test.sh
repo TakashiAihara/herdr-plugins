@@ -36,7 +36,7 @@ chmod +x "$tmp/bin/herdr"
 printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/vim"; chmod +x "$tmp/bin/vim"
 
 fail=0
-check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; return 1; fi; }
 ev() { printf '{"event":"pane_agent_detected","data":{"type":"pane_agent_detected","pane_id":"%s","workspace_id":"%s","agent":"claude"}}' "$1" "$2"; }
 # called <args...>: herdr was called with exactly these arguments.
 called() { command -p grep -qxF -- "$(printf '%s\t' "$@")" "$tmp/calls"; }
@@ -205,17 +205,18 @@ real_vim="$(PATH="${PATH#"$tmp/bin:"}" command -v vim)"
 if [ -n "$real_vim" ] && command -v script >/dev/null && command -v timeout >/dev/null; then
   typed() { # typed <vim script> <file>
     local cmd
-    cmd="$real_vim -n -u NONE -N --cmd 'set ttimeoutlen=10' -S '$1' -c 'call timer_start(800, {-> execute(\"qa!\")})' -c 'call feedkeys(\"igoal\", \"t\")' -- '$2'"
+    cmd="$real_vim -n -u NONE -N --cmd 'set ttimeoutlen=10' -S '$1' -c 'call timer_start(700, {-> writefile(split(execute(\"messages\"), \"\\n\") + [\"mode=\" . mode()], \"$2.msgs\")})' -c 'call timer_start(800, {-> execute(\"qa!\")})' -c 'call feedkeys(\"igoal\", \"t\")' -- '$2'"
     if script --version >/dev/null 2>&1; then
-      timeout 20 script -qec "$cmd" /dev/null > /dev/null 2>&1 < /dev/null
+      timeout 20 script -qec "$cmd" "$2.screen" > /dev/null 2>&1 < /dev/null
     else
-      timeout 20 script -q /dev/null sh -c "$cmd" > /dev/null 2>&1 < /dev/null
+      timeout 20 script -q "$2.screen" sh -c "$cmd" > /dev/null 2>&1 < /dev/null
     fi
   }
   typed "$here/../notes.vim" "$tmp/typed.md"
   : > "$tmp/empty.vim"
   typed "$tmp/empty.vim" "$tmp/control.md"
-  check "autosave: insert-mode typing is on disk when vim is killed" '[ "$(cat "$tmp/typed.md" 2>/dev/null)" = goal ]'
+  check "autosave: insert-mode typing is on disk when vim is killed" '[ "$(cat "$tmp/typed.md" 2>/dev/null)" = goal ]' ||
+    { echo "--- typed.md: [$(cat "$tmp/typed.md" 2>&1)]"; echo "--- vim messages:"; cat "$tmp/typed.md.msgs" 2>&1; echo "--- screen:"; tr -cd '[:print:]\n' < "$tmp/typed.md.screen" | tail -5; }
   check "autosave control: without notes.vim nothing is written" '[ ! -s "$tmp/control.md" ]'
 
   # Another program rewrites the note, then the user types and vim re-checks the file:
