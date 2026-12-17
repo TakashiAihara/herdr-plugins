@@ -2,7 +2,8 @@
 # Keeps one note per workspace in a plain markdown file named after the workspace id and
 # shows it in vim to the right of a pane. "open" runs when Herdr detects an agent and
 # opens the note unless the toggle closed it in that workspace; "toggle" closes an open
-# note and remembers that, or opens it again.
+# note and remembers that, or opens it again; "focus" moves between the note and the
+# pane to its left, opening the note first when it is not open.
 set -u
 umask 077
 
@@ -25,8 +26,8 @@ case "$mode" in
     pane="${BASH_REMATCH[1]}"
     ws="${BASH_REMATCH[2]}"
     ;;
-  toggle) ;;
-  *) echo "usage: notes.sh open|toggle" >&2; exit 2 ;;
+  toggle | focus) ;;
+  *) echo "usage: notes.sh open|toggle|focus" >&2; exit 2 ;;
 esac
 
 # The workspace id becomes a file name, so only the characters Herdr uses in ids pass.
@@ -55,12 +56,14 @@ trap 'rm -f "$lock"' EXIT
 # Returns 0 when the recorded note pane is still that pane (the terminal id is checked
 # too, because a pane id alone could later name another pane), 3 when Herdr restored it
 # after a restart as a plain shell (same id and label, new terminal), 2 when Herdr could
-# not be asked, and 1 otherwise. Sets recorded to the recorded pane id.
+# not be asked, and 1 otherwise. Sets recorded to the recorded pane id and served to the
+# pane the note was opened next to.
 recorded=""
+served=""
 check_pane() {
   local id term out
   [[ -f "$state/$ws.pane" ]] || return 1
-  read -r id term < "$state/$ws.pane" || return 1
+  read -r id term served < "$state/$ws.pane" || return 1
   if ! out="$("$herdr" pane get "$id" 2>&1)"; then
     [[ "$out" == *'"code":"pane_not_found"'* ]] && return 1
     echo "workspace-notes: could not look up the note pane $id: $out" >&2
@@ -77,6 +80,18 @@ check_pane() {
 check_pane
 case $? in
   0)
+    if [[ "$mode" == focus ]]; then
+      if [[ "$pane" != "$recorded" ]]; then
+        out="$("$herdr" plugin pane focus "$recorded" 2>&1)" || { echo "workspace-notes: could not move the focus: $out" >&2; exit 1; }
+        exit 0
+      fi
+      # Back from the note: to the pane it was opened next to. Herdr focuses a pane by
+      # id only when it runs an agent, so otherwise the left neighbour, where the note
+      # was opened from in the default layout.
+      [[ -n "$served" ]] && "$herdr" agent focus "$served" >/dev/null 2>&1 && exit 0
+      out="$("$herdr" pane focus --pane "$recorded" --direction left 2>&1)" || { echo "workspace-notes: could not move the focus: $out" >&2; exit 1; }
+      [[ "$out" == *'"changed":false'* ]] && { echo "workspace-notes: no pane to go back to from the note" >&2; exit 1; }
+    fi
     [[ "$mode" == toggle ]] || exit 0
     out="$("$herdr" plugin pane close "$recorded" 2>&1)" || { echo "workspace-notes: could not close $recorded: $out" >&2; exit 1; }
     rm -f "$state/$ws.pane"
@@ -92,6 +107,7 @@ case $? in
       : > "$state/$ws.closed" || exit 1
       exit 0
     fi
+
     ;;
 esac
 
@@ -110,7 +126,7 @@ out="$("$herdr" plugin pane open --plugin takashiaihara.workspace-notes --entryp
   { echo "workspace-notes: could not open the note next to $pane: $out" >&2; exit 1; }
 re='"pane_id":"([^"]+)".*"terminal_id":"([^"]+)"'
 [[ "$out" =~ $re ]] || { echo "workspace-notes: unexpected reply from plugin pane open: $out" >&2; exit 1; }
-printf '%s %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" > "$state/$ws.pane" || exit 1
+printf '%s %s %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "$pane" > "$state/$ws.pane" || exit 1
 rm -f "$state/$ws.closed"
 
 # The split starts at half and half; moving the divider 0.2 to the right leaves the
