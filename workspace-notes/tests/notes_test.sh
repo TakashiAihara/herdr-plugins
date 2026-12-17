@@ -20,7 +20,10 @@ case "$1 $2" in
     echo '{"error":{"code":"pane_not_found","message":"pane not found"}}'; exit 1 ;;
   "pane close") [ -e "$FAKE_DIR/paneclose.fail" ] && { echo '{"error":{"code":"x"}}'; exit 1; }; echo '{"result":{}}' ;;
   "pane resize") [ -e "$FAKE_DIR/resize.fail" ] && { echo '{"error":{"code":"x"}}'; exit 1; }; echo '{"result":{}}' ;;
-  "pane focus") [ -e "$FAKE_DIR/focus.fail" ] && { echo '{"error":{"code":"x"}}'; exit 1; }; echo '{"result":{}}' ;;
+  "pane focus") [ -e "$FAKE_DIR/focus.fail" ] && { echo '{"error":{"code":"x"}}'; exit 1; }
+    [ -e "$FAKE_DIR/no_neighbor" ] && { echo '{"result":{"focus":{"changed":false,"reason":"no_neighbor"}}}'; exit 0; }
+    echo '{"result":{"focus":{"changed":true}}}' ;;
+  "agent focus") [ -e "$FAKE_DIR/agent.$3" ] || { echo '{"error":{"code":"agent_not_found"}}'; exit 1; }; echo '{"result":{}}' ;;
   "plugin pane")
     case "$3" in
       open) [ -e "$FAKE_DIR/open.fail" ] && { echo '{"error":{"code":"x"}}'; exit 1; }
@@ -65,7 +68,7 @@ run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p2 w7)" HERDR_PANE_ID=w9:p9 HERDR_WORK
 check "open: exits 0" '[ $rc = 0 ]'
 check "open: opens the edit pane next to the event's pane, not the focused one" 'called $(open_args w7:p2 --no-focus)'
 check "open: narrows the note to 30%" 'called pane resize --pane w7:p2 --direction right --amount 0.2'
-check "open: records the pane and its terminal" '[ "$(cat "$tmp/state/w7.pane")" = "w7:p9 term_new" ]'
+check "open: records the pane and its terminal" '[ "$(cat "$tmp/state/w7.pane")" = "w7:p9 term_new w7:p2" ]'
 check "open: leaves no file until vim writes one" '[ ! -e "$note" ]'
 check "open: the note directory is private" '[ "$(ls -ld "$tmp/data/herdr/workspace-notes" | cut -c1-10)" = drwx------ ]'
 reset; mkdir -p "$tmp/data/herdr/workspace-notes"; chmod 755 "$tmp/data/herdr/workspace-notes"
@@ -89,7 +92,7 @@ check "open with a reused pane id: opens next to the new agent, closes nothing" 
 reset; mkdir -p "$tmp/state"; echo "w7:p9 term_old" > "$tmp/state/w7.pane"; pane_get Notes term_restored
 run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p2 w7)"; rc=$?
 check "open after restart: closes the restored shell, then opens a live note" \
-  '[ $rc = 0 ] && called pane close w7:p9 && called $(open_args w7:p2 --no-focus) && [ "$(cat "$tmp/state/w7.pane")" = "w7:p9 term_new" ]'
+  '[ $rc = 0 ] && called pane close w7:p9 && called $(open_args w7:p2 --no-focus) && [ "$(cat "$tmp/state/w7.pane")" = "w7:p9 term_new w7:p2" ]'
 check "open after restart: closes before it opens" '[ "$(command -p grep -n "pane	close" "$tmp/calls" | cut -d: -f1)" -lt "$(command -p grep -n "pane	open" "$tmp/calls" | cut -d: -f1)" ]'
 reset; mkdir -p "$tmp/state"; echo "w7:p9 term_old" > "$tmp/state/w7.pane"; pane_get Notes term_restored w8
 run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p2 w7)"; rc=$?
@@ -150,17 +153,31 @@ check "unreadable open reply: exits 1, no record" '[ $rc = 1 ] && said "unexpect
 reset; : > "$tmp/fake/resize.fail"
 run open HERDR_PLUGIN_EVENT_JSON="$(ev w7:p2 w7)"; rc=$?
 check "failed resize: exits 1 but keeps the opened note recorded" \
-  '[ $rc = 1 ] && said "could not narrow it" && [ "$(cat "$tmp/state/w7.pane")" = "w7:p9 term_new" ]'
+  '[ $rc = 1 ] && said "could not narrow it" && [ "$(cat "$tmp/state/w7.pane")" = "w7:p9 term_new w7:p2" ]'
 
 # 8b. The focus key: into the note from elsewhere, back to the left pane from the note.
 reset; record_open
 run focus HERDR_PANE_ID=w7:p2 HERDR_WORKSPACE_ID=w7; rc=$?
 check "focus from the agent: focuses the note, opens and closes nothing" \
   '[ $rc = 0 ] && called plugin pane focus w7:p9 && ! calls_like plugin pane open && ! calls_like plugin pane close && ! calls_like pane focus --pane'
+echo "w7:p9 term_new w7:p2" > "$tmp/state/w7.pane"; : > "$tmp/fake/agent.w7:p2"
 run focus HERDR_PANE_ID=w7:p9 HERDR_WORKSPACE_ID=w7; rc=$?
-check "focus from the note: back to the pane on its left" \
-  '[ $rc = 0 ] && called pane focus --pane w7:p9 --direction left && ! calls_like plugin pane focus && [ -e "$tmp/state/w7.pane" ]'
-: > "$tmp/fake/focus.fail"
+check "focus from the note: back to the agent it was opened next to, by id" \
+  '[ $rc = 0 ] && called agent focus w7:p2 && ! calls_like pane focus --pane && ! calls_like plugin pane focus && ! calls_like plugin pane open && ! calls_like plugin pane close'
+rm -f "$tmp/fake/agent.w7:p2"
+run focus HERDR_PANE_ID=w7:p9 HERDR_WORKSPACE_ID=w7; rc=$?
+check "focus from the note when that pane runs no agent: back to the pane on its left" \
+  '[ $rc = 0 ] && called agent focus w7:p2 && called pane focus --pane w7:p9 --direction left && ! calls_like plugin pane open'
+echo "w7:p9 term_new" > "$tmp/state/w7.pane"
+run focus HERDR_PANE_ID=w7:p9 HERDR_WORKSPACE_ID=w7; rc=$?
+check "focus from the note with a record from the previous version: back to the left" \
+  '[ $rc = 0 ] && ! calls_like agent focus && called pane focus --pane w7:p9 --direction left'
+: > "$tmp/fake/no_neighbor"
+run focus HERDR_PANE_ID=w7:p9 HERDR_WORKSPACE_ID=w7; rc=$?
+check "focus from the note with nothing on its left: exits 1 and says so" '[ $rc = 1 ] && said "no pane to go back to"'
+rm -f "$tmp/fake/no_neighbor"; : > "$tmp/fake/focus.fail"
+run focus HERDR_PANE_ID=w7:p9 HERDR_WORKSPACE_ID=w7; rc=$?
+check "focus back that Herdr refuses: exits 1 and says so" '[ $rc = 1 ] && said "could not move the focus"'
 run focus HERDR_PANE_ID=w7:p2 HERDR_WORKSPACE_ID=w7; rc=$?
 check "focus that Herdr refuses: exits 1 and says so" '[ $rc = 1 ] && said "could not move the focus"'
 reset; mkdir -p "$tmp/state"; : > "$tmp/state/w7.closed"
@@ -169,8 +186,8 @@ check "focus with the note closed: opens it focused and clears the closed mark" 
   '[ $rc = 0 ] && called $(open_args w7:p2 --focus) && [ ! -e "$tmp/state/w7.closed" ]'
 reset; mkdir -p "$tmp/state"; echo "w7:p9 term_old" > "$tmp/state/w7.pane"; pane_get Notes term_restored
 run focus HERDR_PANE_ID=w7:p9 HERDR_WORKSPACE_ID=w7; rc=$?
-check "focus pressed inside a restored note shell: closes it and opens nothing next to the closed pane" \
-  '[ $rc = 0 ] && called pane close w7:p9 && ! calls_like plugin pane open && [ ! -e "$tmp/state/w7.closed" ]'
+check "focus pressed inside a restored note shell: leaves that shell, opens a live note next to it" \
+  '[ $rc = 0 ] && ! calls_like pane close && called $(open_args w7:p9 --focus)'
 reset; mkdir -p "$tmp/state"; echo "w7:p9 term_old" > "$tmp/state/w7.pane"; pane_get Notes term_restored
 run focus HERDR_PANE_ID=w7:p2 HERDR_WORKSPACE_ID=w7; rc=$?
 check "focus from the agent with a restored note shell: closes it and opens a live note focused" \
