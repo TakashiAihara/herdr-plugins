@@ -200,12 +200,14 @@ env PATH="$tmp/bin:$PATH" FAKE_CALLS="$tmp/calls" HERDR_PLUGIN_ROOT="$here/.." b
 check "edit: refuses to start without a note" '[ $rc != 0 ] && said WORKSPACE_NOTE && [ ! -s "$tmp/calls" ]'
 
 # 13. notes.vim writes what is typed while still in insert mode, before vim is killed.
+# vim runs with -N like a user's (a vimrc makes it nocompatible) and without terminal
+# queries (t_u7 / t_RV / ...): under `script` on CI their replies arrived as keystrokes.
 # A timer quits vim with :qa! 800 ms after the keys, so only the autosave can have written.
 real_vim="$(PATH="${PATH#"$tmp/bin:"}" command -v vim)"
 if [ -n "$real_vim" ] && command -v script >/dev/null && command -v timeout >/dev/null; then
   typed() { # typed <vim script> <file>
     local cmd
-    cmd="$real_vim -n -u NONE -N --cmd 'set ttimeoutlen=10' -S '$1' -c 'call timer_start(700, {-> writefile(split(execute(\"messages\"), \"\\n\") + [\"mode=\" . mode()], \"$2.msgs\")})' -c 'call timer_start(800, {-> execute(\"qa!\")})' -c 'call feedkeys(\"igoal\", \"t\")' -- '$2'"
+    cmd="$real_vim -n -u NONE -N --cmd 'set ttimeoutlen=10 t_u7= t_RV= t_RF= t_RB=' -S '$1' -c 'call timer_start(700, {-> writefile(split(execute(\"messages\"), \"\\n\") + [\"mode=\" . mode()], \"$2.msgs\")})' -c 'call timer_start(800, {-> execute(\"qa!\")})' -c 'call feedkeys(\"igoal\", \"t\")' -- '$2'"
     if script --version >/dev/null 2>&1; then
       timeout 20 script -qec "$cmd" "$2.screen" > /dev/null 2>&1 < /dev/null
     else
@@ -222,14 +224,14 @@ if [ -n "$real_vim" ] && command -v script >/dev/null && command -v timeout >/de
   # Another program rewrites the note, then the user types and vim re-checks the file:
   # the typing must still reach the disk, with no W11/W12 prompt swallowing it.
   ( cd "$tmp" && printf 'old\n' > ext.md &&
-    cmd="$real_vim -n -u NONE -N --cmd 'set ttimeoutlen=10' -S '$here/../notes.vim' -c 'call timer_start(100, {-> writefile([\"external\"], \"ext.md\")})' -c 'call timer_start(500, {-> feedkeys(\"Ityped \", \"t\")})' -c 'call timer_start(700, {-> execute(\"checktime\")})' -c 'call timer_start(800, {-> feedkeys(\"more\", \"t\")})' -c 'call timer_start(1100, {-> execute(\"qa!\")})' -- ext.md" &&
+    cmd="$real_vim -n -u NONE -N --cmd 'set ttimeoutlen=10 t_u7= t_RV= t_RF= t_RB=' -S '$here/../notes.vim' -c 'call timer_start(100, {-> writefile([\"external\"], \"ext.md\")})' -c 'call timer_start(500, {-> feedkeys(\"Ityped \", \"t\")})' -c 'call timer_start(700, {-> execute(\"checktime\")})' -c 'call timer_start(800, {-> feedkeys(\"more\", \"t\")})' -c 'call timer_start(1100, {-> execute(\"qa!\")})' -- ext.md" &&
     if script --version >/dev/null 2>&1; then timeout 20 script -qec "$cmd" /dev/null; else timeout 20 script -q /dev/null sh -c "$cmd"; fi ) > /dev/null 2>&1 < /dev/null
   check "autosave after a change on disk: typing is saved, nothing waits at a prompt" '[ "$(cat "$tmp/ext.md")" = "typed moreold" ]'
 
   # After the autosave the buffer counts as saved, so a plain :q closes the note (no E37).
   # q.md exists, so the save takes the temp-file path (a new note is saved by vim itself).
   ( cd "$tmp" && rm -f modified && printf 'x\n' > q.md &&
-    cmd="$real_vim -n -u NONE -N --cmd 'set ttimeoutlen=10' -S '$here/../notes.vim' -c 'call timer_start(100, {-> feedkeys(\"inote\\<Esc>\", \"t\")})' -c 'call timer_start(500, {-> writefile([&modified], \"modified\")})' -c 'call timer_start(700, {-> execute(\"qa!\")})' -- q.md" &&
+    cmd="$real_vim -n -u NONE -N --cmd 'set ttimeoutlen=10 t_u7= t_RV= t_RF= t_RB=' -S '$here/../notes.vim' -c 'call timer_start(100, {-> feedkeys(\"inote\\<Esc>\", \"t\")})' -c 'call timer_start(500, {-> writefile([&modified], \"modified\")})' -c 'call timer_start(700, {-> execute(\"qa!\")})' -- q.md" &&
     if script --version >/dev/null 2>&1; then timeout 20 script -qec "$cmd" /dev/null; else timeout 20 script -q /dev/null sh -c "$cmd"; fi ) > /dev/null 2>&1 < /dev/null
   check "autosave: the buffer counts as saved after typing" '[ "$(cat "$tmp/q.md")" = notex ] && [ "$(cat "$tmp/modified" 2>/dev/null)" = 0 ]'
 
@@ -237,7 +239,7 @@ if [ -n "$real_vim" ] && command -v script >/dev/null && command -v timeout >/de
   # autosave as a change on disk), no temp file left. vim_run records the screen.
   vim_run() { # vim_run <dir> <vim args...>: run vim in <dir> under a pty, screen to <dir>/screen
     local d="$1" cmd; shift
-    cmd="$real_vim -n -u NONE -N --cmd 'set ttimeoutlen=10' -S '$here/../notes.vim' $*"
+    cmd="$real_vim -n -u NONE -N --cmd 'set ttimeoutlen=10 t_u7= t_RV= t_RF= t_RB=' -S '$here/../notes.vim' $*"
     if script --version >/dev/null 2>&1; then (cd "$d" && timeout 20 script -qec "$cmd" screen)
     else (cd "$d" && timeout 20 script -q screen sh -c "$cmd"); fi > /dev/null 2>&1 < /dev/null
   }
