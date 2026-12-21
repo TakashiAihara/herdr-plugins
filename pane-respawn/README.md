@@ -6,7 +6,7 @@ Replace the focused Claude Code pane with a fresh pane in exactly the same place
 
 - Herdr 0.9.5+
 - Linux or macOS, `bash`
-- The pane must be one where Herdr detected Claude Code and its session id (the session shows in `herdr pane get <pane>` as `agent_session`)
+- The pane must be one where Herdr shows Claude Code as the pane's agent and has detected its session id (in `herdr pane get <pane>`, `"agent":"claude"` and an `agent_session` of kind `id`)
 
 ## Install
 
@@ -28,7 +28,7 @@ description = "respawn this pane"
 
 On the focused pane:
 
-1. Reads the Claude Code session id Herdr detected, and the directory Claude runs in.
+1. Reads the Claude Code session id Herdr detected, and the directory of the pane's foreground process (Claude while it runs), or the pane's directory when there is none.
 2. Splits the pane and starts a shell in that directory in the new half.
 3. Moves the focus onto the new pane.
 4. Closes the old pane, which also stops the Claude Code process in it.
@@ -36,7 +36,7 @@ On the focused pane:
 
 Because the old pane is closed after the split, the new pane takes over the old pane's place and size; the rest of the layout does not move.
 
-The old pane is closed before the session is resumed, so the same session never runs in two panes. If the old pane cannot be closed, the new pane is closed again and nothing is resumed.
+The old pane is closed before the session is resumed, so the same session never runs in two panes. If closing the old pane fails and the pane is still there, the focus goes back to it, the new pane is closed again, and nothing is resumed. If typing the resume command fails, the log has the command to type into the new pane yourself.
 
 ## Configuration
 
@@ -49,12 +49,17 @@ The old pane is closed before the session is resumed, so the same session never 
 ```
 
 - `resume` is the command typed into the new pane; `{id}` is replaced by the session id and must be present. The default is `claude --resume {id}`.
-- In the string, `\"` and `\\` are the only escapes accepted; any other escape stops the action before anything changes.
+- In the string, `\"` and `\\` are the only escapes accepted; any other escape, a raw control character or an unescaped quote stops the action before anything changes.
+- The file is read with a simple matcher, not a JSON parser: keep `resume` a top-level key and do not repeat it inside nested objects.
 
 ## Limits
 
 - Only Claude Code panes. A pane without a detected Claude Code session (a plain shell, another agent) is left as it is.
 - Whatever was on the old pane's screen and scrollback is gone; the conversation itself comes back through the resume.
+- The key acts at once, without asking. A turn Claude is working on is cut off, and tools it was running stop with it.
+- The new pane runs only the `resume` command in a fresh shell: flags and environment variables the old Claude was started with (`--model`, `--dangerously-skip-permissions`, `CLAUDE_CONFIG_DIR`, a wrapper script) are not carried over. Put what you always need into `resume`.
+- The new pane has a new pane id, so anything keyed by the old id (pane tokens, other plugins' records) does not follow it, and Herdr may list the agent in a different place.
+- If Claude had a foreground child running in another directory (an editor it opened), the new pane starts there and the resume may not find the session.
 - A zoomed pane has not been tried.
 
 ## When nothing happens
