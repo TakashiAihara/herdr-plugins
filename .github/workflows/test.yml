@@ -40,6 +40,12 @@ jobs:
           cargo fmt --check
           cargo build --release --locked
           cargo test --locked
+      - name: Build and unit-test pane-respawn
+        working-directory: pane-respawn
+        run: |
+          cargo fmt --check
+          cargo build --release --locked
+          cargo test --locked
       - name: Run plugin tests
         run: |
           set -e

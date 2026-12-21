@@ -5,8 +5,11 @@ min_herdr_version = "0.9.5"
 description = "Replace the focused Claude Code pane with a fresh pane in the same place and resume the same session there, for a pane whose screen stopped updating"
 platforms = ["linux", "macos"]
 
+[[build]]
+command = ["sh", "scripts/fetch-or-build.sh"]
+
 [[actions]]
 id = "respawn"
 title = "Respawn this pane"
 description = "Open a new pane where the focused one is, close the old one, and resume its Claude Code session in the new one"
-command = ["bash", "respawn.sh"]
+command = ["target/release/pane-respawn"]

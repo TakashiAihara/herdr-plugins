@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Runs respawn.sh against a fake herdr that records every call and answers pane get /
-# split / focus / close / run from files each case sets up.
+# Runs the pane-respawn binary (built with cargo build --release) against a fake herdr that
+# records every call and answers pane get / split / focus / close / run from files each case
+# sets up.
 set -u
 unset HERDR_PANE_ID HERDR_WORKSPACE_ID HERDR_PLUGIN_EVENT_JSON HERDR_PLUGIN_CONFIG_DIR TMUX TMUX_PANE
 export EDITOR=false VISUAL=false
 here="$(cd "$(dirname "$0")" && pwd)"
-script="$here/../respawn.sh"
+bin="$here/../target/release/pane-respawn"
+[ -x "$bin" ] || { echo "FAIL build first: cargo build --release (no $bin)"; exit 1; }
 tmp="$(mktemp -d)" || exit 1
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/bin"
@@ -14,21 +16,21 @@ cat > "$tmp/bin/herdr" <<'FAKE'
 #!/usr/bin/env bash
 printf '%s\t' "$@" >> "$FAKE_CALLS"; echo >> "$FAKE_CALLS"
 case "$1 $2" in
-  "pane get") [ -e "$FAKE_DIR/get.err" ] && { echo '{"error":{"code":"server_busy"}}'; exit 1; }
+  "pane get") [ -e "$FAKE_DIR/get.err" ] && { echo '{"error":{"code":"server_busy"}}' >&2; exit 1; }
     cat "$FAKE_DIR/get.$3" 2>/dev/null && exit 0
-    echo '{"error":{"code":"pane_not_found","message":"pane not found"}}'; exit 1 ;;
-  "pane split") [ -e "$FAKE_DIR/split.fail" ] && { echo '{"error":{"code":"x"}}'; exit 1; }
-    [ -e "$FAKE_DIR/split.fail_naming" ] && { echo '{"error":{"code":"pane_busy","pane_id":"w1:p7"}}'; exit 1; }
+    echo '{"error":{"code":"pane_not_found","message":"pane not found"}}' >&2; exit 1 ;;
+  "pane split") [ -e "$FAKE_DIR/split.fail" ] && { echo '{"error":{"code":"x"}}' >&2; exit 1; }
+    [ -e "$FAKE_DIR/split.fail_naming" ] && { echo '{"error":{"code":"pane_busy","pane_id":"w1:p7"}}' >&2; exit 1; }
     [ -e "$FAKE_DIR/split.garbled" ] && { echo 'ok'; exit 0; }
     printf '{"id":"cli:pane:split","result":{"pane":{"agent_status":"unknown","cwd":"/x","focused":false,"pane_id":"%s","tab_id":"w1:t1","workspace_id":"w1"},"type":"pane_info"}}\n' \
       "$(cat "$FAKE_DIR/split.id" 2>/dev/null || echo w1:p9)" ;;
-  "pane focus") [ -e "$FAKE_DIR/focus.fail" ] && { echo '{"error":{"code":"x"}}'; exit 1; }
+  "pane focus") [ -e "$FAKE_DIR/focus.fail" ] && { echo '{"error":{"code":"x"}}' >&2; exit 1; }
     printf '{"id":"cli:pane:focus","result":{"focus":{"changed":true,"focused_pane_id":"%s"}}}\n' "$(cat "$FAKE_DIR/focus.to" 2>/dev/null || echo w1:p9)" ;;
-  "pane close") [ -e "$FAKE_DIR/close.$3.fail_gone" ] && { rm -f "$FAKE_DIR/get.$3"; echo '{"error":{"code":"timeout"}}'; exit 1; }
-    [ -e "$FAKE_DIR/close.$3.fail_unknown" ] && { : > "$FAKE_DIR/get.err"; echo '{"error":{"code":"timeout"}}'; exit 1; }
-    [ -e "$FAKE_DIR/close.$3.fail" ] && { echo '{"error":{"code":"x"}}'; exit 1; }
+  "pane close") [ -e "$FAKE_DIR/close.$3.fail_gone" ] && { rm -f "$FAKE_DIR/get.$3"; echo '{"error":{"code":"timeout"}}' >&2; exit 1; }
+    [ -e "$FAKE_DIR/close.$3.fail_unknown" ] && { : > "$FAKE_DIR/get.err"; echo '{"error":{"code":"timeout"}}' >&2; exit 1; }
+    [ -e "$FAKE_DIR/close.$3.fail" ] && { echo '{"error":{"code":"x"}}' >&2; exit 1; }
     echo '{"id":"cli:pane:close","result":{"type":"ok"}}' ;;
-  "pane run") [ -e "$FAKE_DIR/run.fail" ] && { echo '{"error":{"code":"x"}}'; exit 1; }
+  "pane run") [ -e "$FAKE_DIR/run.fail" ] && { echo '{"error":{"code":"x"}}' >&2; exit 1; }
     echo '{"id":"cli:pane:run","result":{"type":"ok"}}' ;;
   *) echo "fake herdr: unexpected call: $*" >&2; exit 64 ;;
 esac
@@ -62,7 +64,7 @@ reset() { rm -rf "$tmp/fake" "$tmp/config"; mkdir -p "$tmp/fake" "$tmp/config"; 
 run() {
   : > "$tmp/calls"
   env PATH="$tmp/bin:$PATH" HERDR_BIN_PATH="$tmp/bin/herdr" FAKE_CALLS="$tmp/calls" FAKE_DIR="$tmp/fake" \
-    HERDR_PLUGIN_CONFIG_DIR="$tmp/config" HERDR_PANE_ID=w1:p2 "$@" bash "$script" > "$tmp/stdout" 2> "$tmp/out"
+    HERDR_PLUGIN_CONFIG_DIR="$tmp/config" HERDR_PANE_ID=w1:p2 "$@" "$bin" > "$tmp/stdout" 2> "$tmp/out"
 }
 refused_early() { [ "$rc" = 1 ] && [ "$(ncalls)" = 0 ]; }
 refused_after_get() { [ "$rc" = 1 ] && [ "$(ncalls)" = 1 ] && called pane get w1:p2; }
@@ -92,6 +94,12 @@ check "cwd: without foreground_cwd the pane's cwd is used" '[ $rc = 0 ] && calle
 reset; pane_get "$(claude_session abc-123)" /home/u ""
 run; rc=$?
 check "cwd: an empty foreground_cwd falls back to the pane's cwd" '[ $rc = 0 ] && called pane split w1:p2 --direction right --cwd /home/u'
+reset; printf '{"id":"cli:pane:get","result":{"pane":{"agent":"claude",%s"cwd":"/home/u","foreground_cwd":"","pane_id":"w1:p2","tokens":{"foreground_cwd":"/elsewhere","cwd":"/elsewhere"}},"type":"pane_info"}}\n' "$(claude_session abc-123)" > "$tmp/fake/get.w1:p2"
+run; rc=$?
+check "cwd: same-named keys in the pane's tokens are not read" '[ $rc = 0 ] && called pane split w1:p2 --direction right --cwd /home/u'
+reset; printf '{"id":"cli:pane:get","result":{"pane":{"active":true,"agent":"claude",%s"cwd":"/home/u","pane_id":"w1:p2"},"type":"pane_info"}}\n' "$(claude_session abc-123)" > "$tmp/fake/get.w1:p2"
+run; rc=$?
+check "a pane field sorting before agent does not matter" '[ $rc = 0 ] && called pane split w1:p2 --direction right --cwd /home/u'
 
 # 3. The resume command comes from config.json; a bad one stops before anything changes.
 reset; pane_get "$(claude_session abc-123)"
@@ -109,7 +117,7 @@ check "config: a config.json without resume uses the default" '[ $rc = 0 ] && ca
 reset; pane_get "$(claude_session abc-123)"
 printf '{"resume": "claude --resume {id}\\nrm -rf x"}' > "$tmp/config/config.json"
 run; rc=$?
-check "config: another escape (\\n) is refused" 'refused_early && said "backslash escape"'
+check "config: an escaped line break (\\n) is refused" 'refused_early && said "control character"'
 reset; pane_get "$(claude_session abc-123)"
 printf '{"resume": "claude --resume {id}\nrm -rf x"}' > "$tmp/config/config.json"
 run; rc=$?
@@ -117,7 +125,15 @@ check "config: a raw line break in the command is refused" 'refused_early && sai
 reset; pane_get "$(claude_session abc-123)"
 printf '{"resume": "claude --resume {id} --model "opus""}' > "$tmp/config/config.json"
 run; rc=$?
-check "config: an unescaped quote is refused, not cut short" 'refused_early && said "not closed"'
+check "config: an unescaped quote (invalid JSON) is refused, not cut short" 'refused_early && said "not valid JSON"'
+reset; pane_get "$(claude_session abc-123)"
+printf '{"other": {"resume": "evil {id}"}}' > "$tmp/config/config.json"
+run; rc=$?
+check "config: a resume key inside a nested object is not read" '[ $rc = 0 ] && called pane run w1:p9 "claude --resume abc-123"'
+reset; pane_get "$(claude_session abc-123)"
+printf '{"resume": "claude --resume {id} --x\\u0009y"}' > "$tmp/config/config.json"
+run; rc=$?
+check "config: a tab, escaped or not, is refused" 'refused_early && said "control character"'
 reset; pane_get "$(claude_session abc-123)"
 printf '{"resume": "claude --continue"}' > "$tmp/config/config.json"
 run; rc=$?
@@ -133,7 +149,7 @@ run; rc=$?
 check "no directory: refused after reading the pane" 'refused_after_get && said "no working directory"'
 reset; pane_get "$(claude_session abc-123)" '/work/a\"b'
 run; rc=$?
-check "escaped directory: refused after reading the pane" 'refused_after_get && said "backslash"'
+check "escaped directory: the JSON escape is decoded" '[ $rc = 0 ] && called pane split w1:p2 --direction right --cwd "/work/a\"b"'
 reset; pane_get ""
 run; rc=$?
 check "no session: refused after reading the pane" 'refused_after_get && said "no Claude Code session"'
@@ -158,7 +174,7 @@ check "pane get fails: refused" 'refused_after_get && said "pane get w1:p2 faile
 reset; pane_get "$(claude_session abc-123)"
 : > "$tmp/calls"
 env PATH="$tmp/bin:$PATH" HERDR_BIN_PATH="$tmp/bin/herdr" FAKE_CALLS="$tmp/calls" FAKE_DIR="$tmp/fake" \
-  HERDR_PLUGIN_CONFIG_DIR="$tmp/config" bash "$script" > "$tmp/stdout" 2> "$tmp/out"; rc=$?
+  HERDR_PLUGIN_CONFIG_DIR="$tmp/config" "$bin" > "$tmp/stdout" 2> "$tmp/out"; rc=$?
 check "no focused pane: exits 1 and calls nothing" 'refused_early && said "HERDR_PANE_ID"'
 reset; pane_get "$(claude_session abc-123)"
 run HERDR_PANE_ID=--help; rc=$?
