@@ -5,7 +5,7 @@ Replace the focused Claude Code pane with a fresh pane in exactly the same place
 ## Requirements
 
 - Herdr 0.9.5+
-- Linux or macOS, `bash`
+- Linux or macOS (x86_64 or arm64). Installing downloads a prebuilt binary; nothing else is needed at runtime. On another CPU architecture, or when the download fails, it builds from source and needs a Rust toolchain.
 - The pane must be one where Herdr shows Claude Code as the pane's agent and has detected its session id (in `herdr pane get <pane>`, `"agent":"claude"` and an `agent_session` of kind `id`)
 
 ## Install
@@ -49,8 +49,7 @@ The old pane is closed before the session is resumed, so the same session never 
 ```
 
 - `resume` is the command typed into the new pane; `{id}` is replaced by the session id and must be present. The default is `claude --resume {id}`.
-- In the string, `\"` and `\\` are the only escapes accepted; any other escape, a raw control character or an unescaped quote stops the action before anything changes.
-- The file is read with a simple matcher, not a JSON parser: keep `resume` a top-level key and do not repeat it inside nested objects.
+- Only the top-level `resume` is read. A file that is not valid JSON (a raw line break inside a string included), a `resume` that is not a string, or one that contains a control character (an escaped `\n` or `\t`) stops the action before anything changes.
 
 ## Limits
 

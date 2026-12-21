@@ -25,6 +25,7 @@ case "$1 $2" in
     printf '{"id":"cli:pane:split","result":{"pane":{"agent_status":"unknown","cwd":"/x","focused":false,"pane_id":"%s","tab_id":"w1:t1","workspace_id":"w1"},"type":"pane_info"}}\n' \
       "$(cat "$FAKE_DIR/split.id" 2>/dev/null || echo w1:p9)" ;;
   "pane focus") [ -e "$FAKE_DIR/focus.fail" ] && { echo '{"error":{"code":"x"}}' >&2; exit 1; }
+    [ -e "$FAKE_DIR/focusleft.fail" ] && [ "$6" = left ] && { echo '{"error":{"code":"x"}}' >&2; exit 1; }
     printf '{"id":"cli:pane:focus","result":{"focus":{"changed":true,"focused_pane_id":"%s"}}}\n' "$(cat "$FAKE_DIR/focus.to" 2>/dev/null || echo w1:p9)" ;;
   "pane close") [ -e "$FAKE_DIR/close.$3.fail_gone" ] && { rm -f "$FAKE_DIR/get.$3"; echo '{"error":{"code":"timeout"}}' >&2; exit 1; }
     [ -e "$FAKE_DIR/close.$3.fail_unknown" ] && { : > "$FAKE_DIR/get.err"; echo '{"error":{"code":"timeout"}}' >&2; exit 1; }
@@ -121,7 +122,7 @@ check "config: an escaped line break (\\n) is refused" 'refused_early && said "c
 reset; pane_get "$(claude_session abc-123)"
 printf '{"resume": "claude --resume {id}\nrm -rf x"}' > "$tmp/config/config.json"
 run; rc=$?
-check "config: a raw line break in the command is refused" 'refused_early && said "control character"'
+check "config: a raw line break in the command is refused" 'refused_early && said "not valid JSON"'
 reset; pane_get "$(claude_session abc-123)"
 printf '{"resume": "claude --resume {id} --model "opus""}' > "$tmp/config/config.json"
 run; rc=$?
@@ -203,6 +204,9 @@ check "close fails, old pane still there: looks the old pane up again" '[ "$(com
 b=$(line_of pane focus --pane w1:p9 --direction left); u=$(line_of pane close w1:p9); c=$(line_of pane close w1:p2)
 check "close fails, old pane still there: focus goes back, then the new pane is closed" '[ -n "$c" ] && [ -n "$b" ] && [ -n "$u" ] && [ "$c" -lt "$b" ] && [ "$b" -lt "$u" ]'
 check "close fails, old pane still there: nothing is resumed" 'no_run && [ "$(ncalls)" = 7 ]'
+reset; pane_get "$(claude_session abc-123)"; : > "$tmp/fake/close.w1:p2.fail"; : > "$tmp/fake/focusleft.fail"
+run; rc=$?
+check "close fails and the focus cannot go back: says so, still closes the new pane" '[ $rc = 1 ] && no_run && called pane close w1:p9 && said "could not move the focus back to w1:p2"'
 reset; pane_get "$(claude_session abc-123)"; : > "$tmp/fake/close.w1:p2.fail"; : > "$tmp/fake/close.w1:p9.fail"
 run; rc=$?
 check "close fails twice: exits 1, says the new pane stayed, resumes nothing" '[ $rc = 1 ] && no_run && said "could not close the new pane w1:p9 either"'
