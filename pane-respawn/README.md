@@ -18,7 +18,7 @@ Herdr does not let a plugin bind keys, so add one to your Herdr config:
 
 ```toml
 [[keys.command]]
-key = "prefix+shift+x"
+key = "prefix+shift+o"
 type = "plugin_action"
 command = "takashiaihara.pane-respawn.respawn"
 description = "respawn this pane"
