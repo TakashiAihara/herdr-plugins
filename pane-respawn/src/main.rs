@@ -151,57 +151,13 @@ fn step(bin: &str, args: &[&str]) -> Res<()> {
     }
 }
 
-// A second press while a respawn of the same pane is still running would split the
-// same pane again and could resume the session twice, so one run per pane holds a
-// lock file made with create_new (fails if it exists). A lock older than a minute was
-// left by a run that was killed and is taken over.
-struct Lock(std::path::PathBuf);
-
-impl Drop for Lock {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
-fn lock_pane(pane: &str) -> Res<Lock> {
-    let dir = var("HERDR_PLUGIN_STATE_DIR").unwrap_or_else(|| {
-        let home = std::env::var("HOME").unwrap_or_default();
-        let base = var("XDG_STATE_HOME").unwrap_or_else(|| format!("{home}/.local/state"));
-        format!("{base}/herdr-pane-respawn")
-    });
-    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {dir}: {e}"))?;
-    let path = std::path::Path::new(&dir).join(format!("{}.lock", pane.replace(':', "_")));
-    for _ in 0..2 {
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(_) => return Ok(Lock(path)),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                let stale = std::fs::metadata(&path)
-                    .and_then(|m| m.modified())
-                    .ok()
-                    .and_then(|t| t.elapsed().ok())
-                    .is_some_and(|age| age.as_secs() > 60);
-                if !stale {
-                    return Err(format!("a respawn of {pane} is already running ({path:?})"));
-                }
-                let _ = std::fs::remove_file(&path);
-            }
-            Err(e) => return Err(format!("cannot create {path:?}: {e}")),
-        }
-    }
-    Err(format!("could not take the lock {path:?}"))
-}
-
 fn run() -> Res<()> {
     let pane = var("HERDR_PANE_ID").unwrap_or_default();
     if !valid_pane_id(&pane) {
         return Err(format!("HERDR_PANE_ID is empty or not a pane id: '{pane}'"));
     }
     let template = config::resume_template(var("HERDR_PLUGIN_CONFIG_DIR").as_deref())?;
-    let _lock = lock_pane(&pane)?;
+
     let bin = var("HERDR_BIN_PATH").unwrap_or_else(|| "herdr".to_string());
 
     let got = herdr::call(&bin, &["pane", "get", &pane])?;
