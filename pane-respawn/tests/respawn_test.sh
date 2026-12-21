@@ -60,12 +60,12 @@ pane_get() {
 # claude_session <id> [agent] [kind]
 claude_session() { printf '"agent_session":{"agent":"%s","kind":"%s","source":"herdr:%s","value":"%s"},' "${2:-claude}" "${3:-id}" "${2:-claude}" "$1"; }
 
-reset() { rm -rf "$tmp/fake" "$tmp/config"; mkdir -p "$tmp/fake" "$tmp/config"; }
+reset() { rm -rf "$tmp/fake" "$tmp/config" "$tmp/state"; mkdir -p "$tmp/fake" "$tmp/config"; }
 # run [VAR=value...]: runs the action on the focused pane w1:p2 with a fresh calls log.
 run() {
   : > "$tmp/calls"
   env PATH="$tmp/bin:$PATH" HERDR_BIN_PATH="$tmp/bin/herdr" FAKE_CALLS="$tmp/calls" FAKE_DIR="$tmp/fake" \
-    HERDR_PLUGIN_CONFIG_DIR="$tmp/config" HERDR_PANE_ID=w1:p2 "$@" "$bin" > "$tmp/stdout" 2> "$tmp/out"
+    HERDR_PLUGIN_CONFIG_DIR="$tmp/config" HERDR_PLUGIN_STATE_DIR="$tmp/state" HERDR_PANE_ID=w1:p2 "$@" "$bin" > "$tmp/stdout" 2> "$tmp/out"
 }
 refused_early() { [ "$rc" = 1 ] && [ "$(ncalls)" = 0 ]; }
 refused_after_get() { [ "$rc" = 1 ] && [ "$(ncalls)" = 1 ] && called pane get w1:p2; }
@@ -175,7 +175,7 @@ check "pane get fails: refused" 'refused_after_get && said "pane get w1:p2 faile
 reset; pane_get "$(claude_session abc-123)"
 : > "$tmp/calls"
 env PATH="$tmp/bin:$PATH" HERDR_BIN_PATH="$tmp/bin/herdr" FAKE_CALLS="$tmp/calls" FAKE_DIR="$tmp/fake" \
-  HERDR_PLUGIN_CONFIG_DIR="$tmp/config" "$bin" > "$tmp/stdout" 2> "$tmp/out"; rc=$?
+  HERDR_PLUGIN_CONFIG_DIR="$tmp/config" HERDR_PLUGIN_STATE_DIR="$tmp/state" "$bin" > "$tmp/stdout" 2> "$tmp/out"; rc=$?
 check "no focused pane: exits 1 and calls nothing" 'refused_early && said "HERDR_PANE_ID"'
 reset; pane_get "$(claude_session abc-123)"
 run HERDR_PANE_ID=--help; rc=$?
@@ -204,9 +204,12 @@ check "close fails, old pane still there: looks the old pane up again" '[ "$(com
 b=$(line_of pane focus --pane w1:p9 --direction left); u=$(line_of pane close w1:p9); c=$(line_of pane close w1:p2)
 check "close fails, old pane still there: focus goes back, then the new pane is closed" '[ -n "$c" ] && [ -n "$b" ] && [ -n "$u" ] && [ "$c" -lt "$b" ] && [ "$b" -lt "$u" ]'
 check "close fails, old pane still there: nothing is resumed" 'no_run && [ "$(ncalls)" = 7 ]'
+check "close fails, old pane still there: no rollback step is reported as failed" '! said "could not move the focus back" && ! said "either"'
 reset; pane_get "$(claude_session abc-123)"; : > "$tmp/fake/close.w1:p2.fail"; : > "$tmp/fake/focusleft.fail"
 run; rc=$?
 check "close fails and the focus cannot go back: says so, still closes the new pane" '[ $rc = 1 ] && no_run && called pane close w1:p9 && said "could not move the focus back to w1:p2"'
+b=$(line_of pane focus --pane w1:p9 --direction left); u=$(line_of pane close w1:p9)
+check "close fails and the focus cannot go back: the focus was tried before the close" '[ -n "$b" ] && [ -n "$u" ] && [ "$b" -lt "$u" ]'
 reset; pane_get "$(claude_session abc-123)"; : > "$tmp/fake/close.w1:p2.fail"; : > "$tmp/fake/close.w1:p9.fail"
 run; rc=$?
 check "close fails twice: exits 1, says the new pane stayed, resumes nothing" '[ $rc = 1 ] && no_run && said "could not close the new pane w1:p9 either"'
@@ -221,9 +224,48 @@ run; rc=$?
 check "focus fails: the respawn still completes and says so" '[ $rc = 0 ] && called pane close w1:p2 && called pane run w1:p9 "claude --resume abc-123" && said "could not move the focus"'
 reset; pane_get "$(claude_session abc-123)"; echo w1:p5 > "$tmp/fake/focus.to"
 run; rc=$?
-check "focus lands elsewhere: the respawn still completes and says so" '[ $rc = 0 ] && called pane close w1:p2 && called pane run w1:p9 "claude --resume abc-123" && said "did not land on w1:p9"'
+check "focus lands elsewhere: the respawn still completes and says so" '[ $rc = 0 ] && called pane close w1:p2 && called pane run w1:p9 "claude --resume abc-123" && said "did not land on w1:p9" && said "w1:p5"'
 reset; pane_get "$(claude_session abc-123)"; : > "$tmp/fake/run.fail"
 run; rc=$?
-check "run fails: exits 1 and gives the command to type in the new pane" '[ $rc = 1 ] && called pane close w1:p2 && said "w1:p9, a plain shell" && said "run it there: claude --resume abc-123"'
+check "run fails: exits 1 and gives the command to type in the new pane" '[ $rc = 1 ] && called pane close w1:p2 && said "w1:p9, a plain shell" && said "run it there: claude --resume abc-123" && said "\"code\":\"x\""'
+
+# 6. One run per pane at a time.
+reset; pane_get "$(claude_session abc-123)"
+run; rc=$?
+check "lock: a finished run leaves no lock behind" '[ $rc = 0 ] && [ -d "$tmp/state" ] && [ -z "$(ls -A "$tmp/state")" ]'
+reset; pane_get "$(claude_session abc-123)"; mkdir -p "$tmp/state"; : > "$tmp/state/w1_p2.lock"
+run; rc=$?
+check "lock: a respawn of the same pane already running: exits 1, calls nothing" 'refused_early && said "already running"'
+check "lock: the other run's lock is left alone" '[ -e "$tmp/state/w1_p2.lock" ]'
+reset; pane_get "$(claude_session abc-123)"; mkdir -p "$tmp/state"; : > "$tmp/state/w1_p2.lock"
+touch -t 202001010000 "$tmp/state/w1_p2.lock"
+run; rc=$?
+check "lock: a lock left by a killed run is taken over" '[ $rc = 0 ] && called pane run w1:p9 "claude --resume abc-123" && [ ! -e "$tmp/state/w1_p2.lock" ]'
+reset; pane_get "$(claude_session abc-123)"; : > "$tmp/fake/split.fail"
+run; rc=$?
+check "lock: a failed run releases the lock too" '[ $rc = 1 ] && [ -z "$(ls -A "$tmp/state")" ]'
+reset; pane_get "$(claude_session abc-123)"; mkdir -p "$tmp/state"; : > "$tmp/state/w1_p3.lock"
+run; rc=$?
+check "lock: another pane's lock does not block" '[ $rc = 0 ] && called pane run w1:p9 "claude --resume abc-123"'
+
+# 7. Which herdr is called, and when the binary acts at all.
+mkdir -p "$tmp/wrongbin"
+printf '#!/bin/sh\necho WRONG >> "$FAKE_CALLS"\nexit 1\n' > "$tmp/wrongbin/herdr"; chmod +x "$tmp/wrongbin/herdr"
+reset; pane_get "$(claude_session abc-123)"
+run PATH="$tmp/wrongbin:$PATH"; rc=$?
+check "HERDR_BIN_PATH is the herdr that is called" '[ $rc = 0 ] && ! command -p grep -q WRONG "$tmp/calls" && called pane run w1:p9 "claude --resume abc-123"'
+reset; pane_get "$(claude_session abc-123)"
+run HERDR_BIN_PATH=; rc=$?
+check "without HERDR_BIN_PATH the herdr on PATH is called" '[ $rc = 0 ] && called pane run w1:p9 "claude --resume abc-123"'
+reset; pane_get "$(claude_session abc-123)"
+printf '{"resume": "x {id} y {id}"}' > "$tmp/config/config.json"
+run; rc=$?
+check "every {id} in the command is replaced" '[ $rc = 0 ] && called pane run w1:p9 "x abc-123 y abc-123"'
+for arg in --help respawn; do
+  reset; pane_get "$(claude_session abc-123)"; : > "$tmp/calls"
+  env PATH="$tmp/bin:$PATH" HERDR_BIN_PATH="$tmp/bin/herdr" FAKE_CALLS="$tmp/calls" FAKE_DIR="$tmp/fake" \
+    HERDR_PLUGIN_CONFIG_DIR="$tmp/config" HERDR_PLUGIN_STATE_DIR="$tmp/state" HERDR_PANE_ID=w1:p2 "$bin" "$arg" > "$tmp/stdout" 2> "$tmp/out"; rc=$?
+  check "an argument ($arg) does nothing: exits 1, calls nothing" 'refused_early && said "usage"'
+done
 
 exit $fail

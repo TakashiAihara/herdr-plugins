@@ -36,7 +36,7 @@ On the focused pane:
 
 Because the old pane is closed after the split, the new pane takes over the old pane's place and size; the rest of the layout does not move.
 
-The old pane is closed before the session is resumed, so the same session never runs in two panes. If closing the old pane fails and the pane is still there, the focus goes back to it, the new pane is closed again, and nothing is resumed. If typing the resume command fails, the log has the command to type into the new pane yourself.
+The old pane is closed before the session is resumed, and a second press on the same pane while a respawn is still running does nothing (a lock file per pane in the plugin's state directory), so the same session never runs in two panes. If closing the old pane fails and the pane is still there, the focus goes back to it, the new pane is closed again, and nothing is resumed. If typing the resume command fails, the log has the command to type into the new pane yourself.
 
 ## Configuration
 
@@ -57,7 +57,7 @@ The old pane is closed before the session is resumed, so the same session never 
 - Whatever was on the old pane's screen and scrollback is gone; the conversation itself comes back through the resume.
 - The key acts at once, without asking. A turn Claude is working on is cut off, and tools it was running stop with it.
 - The new pane runs only the `resume` command in a fresh shell: flags and environment variables the old Claude was started with (`--model`, `--dangerously-skip-permissions`, `CLAUDE_CONFIG_DIR`, a wrapper script) are not carried over. Put what you always need into `resume`.
-- The new pane has a new pane id, so anything keyed by the old id (pane tokens, other plugins' records) does not follow it, and Herdr may list the agent in a different place.
+- The new pane has a new pane id, so anything keyed by the old id does not follow it: pane tokens are gone (a sort or search that uses them sees the new pane without them until whatever reported them reports again), other plugins' records point at the old id, and Herdr may list the agent in a different place.
 - If Claude had a foreground child running in another directory (an editor it opened), the new pane starts there and the resume may not find the session.
 - A zoomed pane has not been tried.
 

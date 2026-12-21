@@ -40,7 +40,7 @@ herdr plugin log list --plugin <plugin-id>
 ## Design
 
 - One problem per plugin. No shared runtime, no daemon, no dependency between plugins.
-- Nothing to install besides the plugin. Hooks are plain `bash`; a plugin with an interactive UI ships a prebuilt single binary (Rust, ratatui, like Herdr itself) and builds from source only when no binary matches.
+- Nothing to install besides the plugin. Hooks are plain `bash`; a plugin with an interactive UI, or one that has to read Herdr's JSON replies exactly, ships a prebuilt single binary (Rust, like Herdr itself) and builds from source only when no binary matches.
 - Fail closed. When the screen or the event does not look exactly as expected, the plugin does nothing and leaves the pane as it would be without it. Failures exit non-zero so they show up in `herdr plugin log`.
 
 ## Layout
@@ -48,7 +48,7 @@ herdr plugin log list --plugin <plugin-id>
 ```text
 <plugin>/
 ├── herdr-plugin.toml   # id, min_herdr_version, platforms, entrypoints
-├── *.sh or src/        # the hook scripts, or the Rust crate of a plugin with a UI
+├── *.sh or src/        # the hook scripts, or the Rust crate of a plugin with a binary
 ├── README.md           # behavior and limits
 └── tests/*_test.sh     # runs without Herdr
 ```
@@ -68,6 +68,7 @@ cargo build --release --manifest-path agent-launch/Cargo.toml
 cargo build --release --manifest-path agent-search/Cargo.toml
 cargo build --release --manifest-path session-resume/Cargo.toml
 cargo build --release --manifest-path agent-sort/Cargo.toml
+cargo build --release --manifest-path pane-respawn/Cargo.toml
 for t in */tests/*_test.sh; do bash "$t"; done
 ```
 

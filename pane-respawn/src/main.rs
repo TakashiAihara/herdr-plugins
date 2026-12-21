@@ -38,7 +38,7 @@ use serde_json::Value;
 
 type Res<T> = Result<T, String>;
 
-// Like bash `${VAR:-}`: an empty variable counts as unset.
+// An empty variable counts as unset.
 fn var(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.is_empty())
 }
@@ -140,12 +140,68 @@ fn pane_gone(bin: &str, pane: &str) -> bool {
     }
 }
 
+// One herdr call whose reply is not needed: a failure to start herdr and a non-zero exit
+// are both an Err with the reason.
+fn step(bin: &str, args: &[&str]) -> Res<()> {
+    let r = herdr::call(bin, args)?;
+    if r.success {
+        Ok(())
+    } else {
+        Err(r.detail())
+    }
+}
+
+// A second press while a respawn of the same pane is still running would split the
+// same pane again and could resume the session twice, so one run per pane holds a
+// lock file made with create_new (fails if it exists). A lock older than a minute was
+// left by a run that was killed and is taken over.
+struct Lock(std::path::PathBuf);
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn lock_pane(pane: &str) -> Res<Lock> {
+    let dir = var("HERDR_PLUGIN_STATE_DIR").unwrap_or_else(|| {
+        let home = std::env::var("HOME").unwrap_or_default();
+        let base = var("XDG_STATE_HOME").unwrap_or_else(|| format!("{home}/.local/state"));
+        format!("{base}/herdr-pane-respawn")
+    });
+    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {dir}: {e}"))?;
+    let path = std::path::Path::new(&dir).join(format!("{}.lock", pane.replace(':', "_")));
+    for _ in 0..2 {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(_) => return Ok(Lock(path)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let stale = std::fs::metadata(&path)
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .is_some_and(|age| age.as_secs() > 60);
+                if !stale {
+                    return Err(format!("a respawn of {pane} is already running ({path:?})"));
+                }
+                let _ = std::fs::remove_file(&path);
+            }
+            Err(e) => return Err(format!("cannot create {path:?}: {e}")),
+        }
+    }
+    Err(format!("could not take the lock {path:?}"))
+}
+
 fn run() -> Res<()> {
     let pane = var("HERDR_PANE_ID").unwrap_or_default();
     if !valid_pane_id(&pane) {
         return Err(format!("HERDR_PANE_ID is empty or not a pane id: '{pane}'"));
     }
     let template = config::resume_template(var("HERDR_PLUGIN_CONFIG_DIR").as_deref())?;
+    let _lock = lock_pane(&pane)?;
     let bin = var("HERDR_BIN_PATH").unwrap_or_else(|| "herdr".to_string());
 
     let got = herdr::call(&bin, &["pane", "get", &pane])?;
@@ -174,54 +230,50 @@ fn run() -> Res<()> {
     // The focus moves while the old pane is still there: right after the split the
     // new pane is its right neighbour, and closing the focused pane first would send
     // the focus somewhere else.
-    let focus = herdr::call(
+    match herdr::call(
         &bin,
         &["pane", "focus", "--pane", &pane, "--direction", "right"],
-    )?;
-    if !focus.success {
-        warn(&format!(
+    ) {
+        Err(e) => warn(&format!("could not move the focus onto {new}: {e}")),
+        Ok(focus) if !focus.success => warn(&format!(
             "could not move the focus onto {new}: {}",
             focus.detail()
-        ));
-    } else {
-        let landed = herdr::first_json(&focus.stdout).and_then(|v| {
-            v.pointer("/result/focus/focused_pane_id")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        });
-        if landed.as_deref() != Some(new.as_str()) {
-            warn(&format!(
-                "the focus did not land on {new}: {}",
-                focus.detail()
-            ));
+        )),
+        Ok(focus) => {
+            let landed = herdr::first_json(&focus.stdout).and_then(|v| {
+                v.pointer("/result/focus/focused_pane_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            });
+            if landed.as_deref() != Some(new.as_str()) {
+                warn(&format!(
+                    "the focus did not land on {new}: {}",
+                    focus.detail()
+                ));
+            }
         }
     }
 
     // A failed close is checked against the pane itself: if it is still there its
     // claude may still run, and the same session must never run in two panes, so the
     // focus goes back, the new pane is closed again and nothing is resumed.
-    let close = herdr::call(&bin, &["pane", "close", &pane])?;
-    if !close.success {
+    // A herdr that cannot even be started counts as a failed step here, so the rollback
+    // still runs to the end.
+    if let Err(close_err) = step(&bin, &["pane", "close", &pane]) {
         if pane_gone(&bin, &pane) {
             warn(&format!(
-                "closing {pane} reported an error, but the pane is gone: {}",
-                close.detail()
+                "closing {pane} reported an error, but the pane is gone: {close_err}"
             ));
         } else {
-            let mut problems = vec![format!("could not close {pane}: {}", close.detail())];
-            let back = herdr::call(
+            let mut problems = vec![format!("could not close {pane}: {close_err}")];
+            if let Err(e) = step(
                 &bin,
                 &["pane", "focus", "--pane", &new, "--direction", "left"],
-            )?;
-            if !back.success {
-                problems.push(format!("could not move the focus back to {pane}"));
+            ) {
+                problems.push(format!("could not move the focus back to {pane}: {e}"));
             }
-            let undo = herdr::call(&bin, &["pane", "close", &new])?;
-            if !undo.success {
-                problems.push(format!(
-                    "could not close the new pane {new} either: {}",
-                    undo.detail()
-                ));
+            if let Err(e) = step(&bin, &["pane", "close", &new]) {
+                problems.push(format!("could not close the new pane {new} either: {e}"));
             }
             return Err(problems.join("\npane-respawn: "));
         }
@@ -244,12 +296,23 @@ fn run() -> Res<()> {
 
 fn main() {
     // fetch-or-build.sh runs the installed binary with `probe` to see that it starts.
-    let result = match std::env::args().nth(1).as_deref() {
-        Some("probe") => {
+    // Only a bare run acts: an argument typed by hand (--help, a typo) inside a Claude pane
+    // must not respawn that pane.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result = match args
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        [] => run(),
+        ["probe"] => {
             println!("ok");
             Ok(())
         }
-        _ => run(),
+        _ => Err(
+            "usage: pane-respawn (run with no arguments from a Herdr plugin action)".to_string(),
+        ),
     };
     if let Err(msg) = result {
         eprintln!("pane-respawn: {msg}");

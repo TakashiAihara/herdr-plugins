@@ -21,6 +21,9 @@ pub fn resume_template(config_dir: Option<&str>) -> Result<String, String> {
     };
     let value: Value =
         serde_json::from_str(&text).map_err(|e| format!("{path} is not valid JSON: {e}"))?;
+    if !value.is_object() {
+        return Err(format!("{path} is not a JSON object"));
+    }
     let Some(resume) = value.get("resume") else {
         return Ok(DEFAULT_RESUME.to_string());
     };
@@ -53,6 +56,11 @@ mod tests {
         let dir = unique_dir("cfg-default");
         assert_eq!(load(&dir, None).unwrap(), DEFAULT_RESUME);
         assert_eq!(resume_template(None).unwrap(), DEFAULT_RESUME);
+        let gone = dir.join("no-such-dir");
+        assert_eq!(
+            resume_template(Some(gone.to_str().unwrap())).unwrap(),
+            DEFAULT_RESUME
+        );
         assert_eq!(
             load(&dir, Some(r#"{"projects": "~/x"}"#)).unwrap(),
             DEFAULT_RESUME
@@ -62,7 +70,7 @@ mod tests {
             DEFAULT_RESUME,
             "a resume key inside a nested object is not read"
         );
-        assert_eq!(load(&dir, Some("[]")).unwrap(), DEFAULT_RESUME);
+
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -99,6 +107,8 @@ mod tests {
                 "not valid JSON",
             ),
             (r#"{"resume": 5}"#, "not a string"),
+            ("[]", "not a JSON object"),
+            (r#""claude --resume {id}""#, "not a JSON object"),
             (r#"{"resume": null}"#, "not a string"),
             (r#"{"resume": "claude --continue"}"#, "{id}"),
             (r#"{"resume": ""}"#, "{id}"),
