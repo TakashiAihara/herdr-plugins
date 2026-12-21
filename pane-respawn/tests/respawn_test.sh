@@ -17,6 +17,7 @@ case "$1 $2" in
   "pane get") cat "$FAKE_DIR/get.$3" 2>/dev/null && exit 0
     echo '{"error":{"code":"pane_not_found","message":"pane not found"}}'; exit 1 ;;
   "pane split") [ -e "$FAKE_DIR/split.fail" ] && { echo '{"error":{"code":"x"}}'; exit 1; }
+    [ -e "$FAKE_DIR/split.fail_naming" ] && { echo '{"error":{"code":"pane_busy","pane_id":"w1:p2"}}'; exit 1; }
     [ -e "$FAKE_DIR/split.garbled" ] && { echo 'ok'; exit 0; }
     echo '{"id":"cli:pane:split","result":{"pane":{"agent_status":"unknown","cwd":"/x","focused":false,"pane_id":"w1:p9","tab_id":"w1:t1","workspace_id":"w1"},"type":"pane_info"}}' ;;
   "pane focus") [ -e "$FAKE_DIR/focus.fail" ] && { echo '{"error":{"code":"x"}}'; exit 1; }
@@ -80,10 +81,10 @@ check "cwd: without foreground_cwd the pane's cwd is used" '[ $rc = 0 ] && calle
 
 # 3. The resume command comes from config.json.
 reset; pane_get "$(claude_session abc-123)"
-printf '{\n  "resume": "claude-resume {id}"\n}\n' > "$tmp/config/config.json"
+printf '{\n  "resume": "my-resume {id}"\n}\n' > "$tmp/config/config.json"
 run; rc=$?
 check "config: exits 0" '[ $rc = 0 ]'
-check "config: the configured command is typed" 'called pane run w1:p9 "claude-resume abc-123"'
+check "config: the configured command is typed" 'called pane run w1:p9 "my-resume abc-123"'
 reset; pane_get "$(claude_session abc-123)"
 printf '{"resume": "claude --resume {id} --model \\"opus\\" --x a\\\\b"}' > "$tmp/config/config.json"
 run; rc=$?
@@ -101,7 +102,18 @@ printf '{"resume": "claude --continue"}' > "$tmp/config/config.json"
 run; rc=$?
 check "config: a command without {id} is refused" '[ $rc = 1 ] && ! called pane split w1:p2 --direction right --cwd /work/dir && said "{id}"'
 
+reset; pane_get "$(claude_session abc-123)"
+printf '{"resume": 5}' > "$tmp/config/config.json"
+run; rc=$?
+check "config: a resume that is not a string is refused" '[ $rc = 1 ] && ! called pane split w1:p2 --direction right --cwd /work/dir && said "not a string"'
+
 # 4. Panes that cannot be respawned are left alone, with the reason on stderr.
+reset; printf '{"id":"cli:pane:get","result":{"pane":{"agent":"claude",%s"pane_id":"w1:p2"},"type":"pane_info"}}\n' "$(claude_session abc-123)" > "$tmp/fake/get.w1:p2"
+run; rc=$?
+check "no directory: exits 1 without a split" '[ $rc = 1 ] && [ "$(ncalls)" = 1 ] && said "no working directory"'
+reset; pane_get "$(claude_session abc-123)" '/work/a\\"b'
+run; rc=$?
+check "escaped directory: refused without a split" '[ $rc = 1 ] && [ "$(ncalls)" = 1 ] && said "backslash"'
 reset; pane_get ""
 run; rc=$?
 check "no session: exits 1" '[ $rc = 1 ]'
@@ -126,6 +138,9 @@ check "no focused pane: exits 1 and calls nothing" '[ $rc = 1 ] && [ "$(ncalls)"
 reset; pane_get "$(claude_session abc-123)"; : > "$tmp/fake/split.fail"
 run; rc=$?
 check "split fails: exits 1, the old pane stays" '[ $rc = 1 ] && ! called pane close w1:p2 && ! called pane run w1:p9 "claude --resume abc-123"'
+reset; pane_get "$(claude_session abc-123)"; : > "$tmp/fake/split.fail_naming"
+run; rc=$?
+check "split fails naming a pane: exits 1, nothing is closed or typed" '[ $rc = 1 ] && [ "$(ncalls)" = 2 ]'
 reset; pane_get "$(claude_session abc-123)"; : > "$tmp/fake/split.garbled"
 run; rc=$?
 check "split reply unreadable: exits 1, the old pane stays" '[ $rc = 1 ] && ! called pane close w1:p2 && said "split"'
